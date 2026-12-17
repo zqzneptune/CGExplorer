@@ -26,26 +26,6 @@ pak::pak("zqzneptune/CGExplorer")
 
 ---
 
-## Quick start
-
-```r
-library(CGExplorer)
-
-# From raw Tecan exports and a plate manifest
-ing <- chime_ingest_plates(manifest, layout, raw_dir = "raw")
-bc  <- chime_blank_correct(ing$kinetic_df, ing$stain_df)
-head(bc$endpoint_df)
-
-# Or from a data warehouse of stored plates
-wh <- chime_read_warehouse("path/to/warehouse")
-bc <- chime_blank_correct(wh$kinetic_df, wh$stain_df)
-
-# The interactive app
-run_cgexplorer_app()
-```
-
----
-
 ## Conventions and settings
 
 CGExplorer uses one set of conventions everywhere, in the console and in the app. The full reference is the help page `?chime_conventions`; the essentials are:
