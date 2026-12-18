@@ -180,7 +180,3 @@ sum(res_strict$scores$Hit)
 
 Every run records the settings it used, and `chime_compare_results()` shows
 what moved between two of them.
-
-```{r session}
-sessionInfo()
-```

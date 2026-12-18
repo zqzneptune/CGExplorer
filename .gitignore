@@ -6,7 +6,5 @@
 .DS_Store
 *.rds
 
-# built pkgdown site (CI builds and publishes it)
-docs/
 *.Rcheck/
 .positai

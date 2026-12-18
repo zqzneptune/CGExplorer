@@ -425,7 +425,3 @@ chime_write_dataset(ds, "my_screen.rds")
   labels the package expects.
 * `?chime_simulate` makes screens to try a method against, with a ground
   truth to check it with.
-
-```{r session}
-sessionInfo()
-```

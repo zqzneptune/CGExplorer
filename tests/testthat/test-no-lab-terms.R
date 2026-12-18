@@ -20,10 +20,11 @@ test_that("package sources contain no lab-specific terms", {
     paste0(pre, esc(t), post)
   }, character(1))
   files <- list.files(pkg_root, recursive = TRUE, all.files = TRUE, full.names = TRUE)
-  # Build output is never committed: the pkgdown site and R CMD check's
-  # directory carry local paths that say nothing about the package. Nor are
-  # the editor's own files. layout.xlsx holds the same names as layout.txt.
-  files <- files[!grepl("/[.]git/|/docs/|/[.]Rproj[.]user/|/[.]Rhistory$|[.]Rcheck/|[.](rds|png|pdf|gz|zip|tgz|xlsx)$", files)]
+  # docs/ is the published site, so it is checked too, apart from the
+  # third-party libraries in docs/deps. R CMD check's directory and the
+  # editor's own files are never committed. layout.xlsx holds the same names
+  # as layout.txt.
+  files <- files[!grepl("/[.]git/|/docs/deps/|/[.]Rproj[.]user/|/[.]Rhistory$|[.]Rcheck/|[.](rds|png|pdf|gz|zip|tgz|xlsx)$", files)]
   hits <- character()
   for (f in files) {
     txt <- paste(readLines(f, warn = FALSE), collapse = "\n")

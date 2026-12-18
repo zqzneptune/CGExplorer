@@ -1,15 +1,17 @@
-# Builds the documentation site and publishes it to GitHub Pages.
+# Checks that the documentation site still builds. The site itself is the
+# docs/ folder on main, which GitHub Pages serves; rebuild it with
+#   Rscript -e 'pkgdown::build_site_github_pages(new_process = FALSE, clean = TRUE)'
+# and commit docs/ with the change it documents.
 on:
   push:
     branches: [main]
-  release:
-    types: [published]
+  pull_request:
   workflow_dispatch:
 
 name: pkgdown
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   pkgdown:
@@ -33,11 +35,3 @@ jobs:
       - name: Build site
         run: pkgdown::build_site_github_pages(new_process = FALSE, install = FALSE)
         shell: Rscript {0}
-
-      - name: Deploy to GitHub Pages
-        if: github.event_name != 'pull_request'
-        uses: JamesIves/github-pages-deploy-action@v4.5.0
-        with:
-          clean: false
-          branch: gh-pages
-          folder: docs
