@@ -18,7 +18,8 @@
 #' @export
 chime_result_code <- function(result, dataset_file = "dataset.rds") {
   st <- result$settings
-  q <- function(x) paste0("\"", gsub("\"", "\\\\\"", x), "\"")
+  # backslashes first: a Windows path must survive being parsed as R code
+  q <- function(x) paste0("\"", gsub("\"", "\\\"", gsub("\\", "\\\\", x, fixed = TRUE), fixed = TRUE), "\"")
   plates <- result$meta$selection_plates
   plate_vec <- paste0("c(\n  ", paste(strwrap(paste(vapply(plates, q, ""), collapse = ", "), width = 76), collapse = "\n  "), "\n)")
   arg <- function(n, v) sprintf("  %s = %s", n, if (is.character(v)) q(v) else deparse(v))

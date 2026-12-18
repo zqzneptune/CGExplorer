@@ -157,3 +157,15 @@ test_that("the code of a result calls its own method and gives the same scores",
     expect_equal(env$res$meta$selection, "mine")
   }
 })
+
+test_that("paths and names with backslashes and quotes survive in the code", {
+  path <- "C:\\Users\\me\\my \"best\" screen.rds"
+  name <- "a \"b\" \\ c"
+  ds <- chime_example_dataset()
+  res <- chime_score_quick(ds, chime_select(ds, name = name))
+  calls <- as.list(parse(text = chime_result_code(res, path)))
+  find <- function(fun) Filter(function(x) is.call(x) && identical(x[[1]], as.name("<-")) &&
+                                 identical(x[[3]][[1]], as.name(fun)), calls)[[1]][[3]]
+  expect_identical(find("chime_read_dataset")[[2]], path)
+  expect_identical(find("chime_select")$name, name)
+})
