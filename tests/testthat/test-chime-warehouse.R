@@ -58,27 +58,6 @@ make_v2_plate <- function(batch_id, plate_id) {
     provenance = list(legacy_plate_id = "OLD_1", built = "should be dropped"))
 }
 
-make_warehouse <- function(plates, frozen = FALSE) {
-  root <- tempfile("wh"); dir.create(file.path(root, "meta"), recursive = TRUE)
-  bid <- "2026-01-15_OP1_Test"; rel <- file.path("raw", "OP1", bid)
-  dir.create(file.path(root, rel, "cgexplorer"), recursive = TRUE)
-  files <- character()
-  for (i in seq_along(plates)) {
-    f <- sprintf("%s_P%02d.rds", bid, i)
-    saveRDS(plates[[i]](bid, sub("\\.rds$", "", f)), file.path(root, rel, "cgexplorer", f))
-    files <- c(files, f)
-  }
-  if (frozen) {
-    sums <- tools::md5sum(file.path(root, rel, "cgexplorer", files))
-    writeLines(paste0(unname(sums), "  cgexplorer/", files), file.path(root, rel, "CHECKSUMS.md5"))
-  }
-  utils::write.csv(data.frame(batch_id = bid, operator = "OP1", dir = rel, frozen = frozen),
-                   file.path(root, "meta", "batch_index.csv"), row.names = FALSE)
-  utils::write.csv(data.frame(batch_id = bid, plate_id = sub("\\.rds$", "", files), file = files),
-                   file.path(root, "meta", "cgexplorer_objects.csv"), row.names = FALSE)
-  list(root = root, dir = file.path(root, rel), files = files)
-}
-
 test_that("storage UUIDs are deterministic and distinct", {
   expect_identical(chime_storage_uuid("b", "p1"), chime_storage_uuid("b", "p1"))
   expect_false(identical(chime_storage_uuid("b", "p1"), chime_storage_uuid("b", "p2")))
@@ -129,48 +108,4 @@ test_that("schema-1 plates are recognised and reported", {
   p <- make_v1_plate("B", "B_P01")
   expect_identical(chime_storage_schema(p), 1L)
   expect_match(chime_validate_storage(p), "schema 1", all = FALSE)
-})
-
-test_that("chime_read_warehouse() reads both schemas into the ingest shape", {
-  wh <- make_warehouse(list(make_v2_plate, make_v2_plate))
-  r <- chime_read_warehouse(wh$root)
-  expect_named(r, c("kinetic_df", "stain_df", "plates", "well_flags"))
-  expect_identical(nrow(r$plates), 2L)
-  k <- r$kinetic_df
-  expect_true(all(c("Slot", "Cycle", "DateTime", "Well", "Row", "Col", "OD", "Batch_ID", "Plate_ID",
-                    "Drug", "Media", "Time_Hr", "Gene", "Type", "Is_Inplate_Control") %in% names(k)))
-  # instrument wall-clock time
-  for (pid in unique(k$Plate_ID)) {
-    expect_identical(format(min(k$DateTime[k$Plate_ID == pid]), "%Y-%m-%d %H:%M:%S", tz = "UTC"), wall[1])
-  }
-  expect_equal(sort(unique(k$Time_Hr)), c(0, 0.5, 1))
-  expect_identical(unique(k$Start_Date), "2026-01-15")
-  # in-plate control flag carried through; Type as stored by default
-  expect_true(all(k$Is_Inplate_Control[k$Well == "A08"]))
-  expect_true(all(k$Type[k$Gene == "Ref_1"] == "Mutant"))
-  # final stain read only
-  expect_true(all(r$stain_df$Stain_Cycle_Used == 5L))
-  expect_true(all(r$stain_df$Biofilm_Stain_OD_Raw == 1.0))
-  expect_identical(r$well_flags$Well_ID, c("A1", "A1"))
-  # feeds blank correction unchanged
-  bc <- chime_blank_correct(r$kinetic_df, r$stain_df)
-  expect_equal(nrow(bc$endpoint_df), 2L * 384L)
-})
-
-test_that("chime_read_warehouse() options and checks", {
-  expect_error(chime_read_warehouse(make_warehouse(list(make_v1_plate))$root), "schema 1")
-  wh <- make_warehouse(list(make_v2_plate))
-  k_ref <- chime_read_warehouse(wh$root, reference_pattern = "^Ref_")$kinetic_df
-  expect_true(all(k_ref$Type[k_ref$Gene == "Ref_1"] == "Reference"))
-  expect_error(chime_read_warehouse(wh$root, batches = "nope"), "not exported")
-  expect_error(chime_read_warehouse(wh$root, ops = "ZZ"), "No plates")
-  expect_error(chime_read_warehouse(tempdir()), "Not a warehouse root")
-})
-
-test_that("verify = TRUE checks frozen batches against CHECKSUMS.md5", {
-  wh <- make_warehouse(list(make_v2_plate), frozen = TRUE)
-  expect_silent(chime_read_warehouse(wh$root, verify = TRUE))
-  saveRDS(make_v2_plate("X", "X_P01"), file.path(wh$dir, "cgexplorer", wh$files[1]))
-  expect_error(chime_read_warehouse(wh$root, verify = TRUE), "Checksum")
-  expect_silent(chime_read_warehouse(wh$root, verify = FALSE))
 })

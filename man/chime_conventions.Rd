@@ -8,7 +8,7 @@
 The conventions CGExplorer expects in plate layouts, plate metadata and
 read tables, and how the package settings (\code{\link[=chime_options]{chime_options()}}) relate to
 them. Every function in the package follows these rules, so data prepared
-once can be used in the console and in the app alike.
+once can be used everywhere.
 }
 \section{Untreated control plates (control_label)}{
 
@@ -38,8 +38,7 @@ reference of a plate.}
 \item{\code{Reference}}{A reference strain that is neither wild type nor a
 library mutant (for example a complemented or marker strain). It never
 sets a wild-type baseline and is never scored as a mutant.
-\code{\link[=chime_read_warehouse]{chime_read_warehouse()}} can assign it from gene names with
-\code{reference_pattern}; by default no well is a reference.}
+Set it in the layout; no well is a reference unless the layout says so.}
 \item{\code{Empty}}{No sample. Ignored.}
 }
 A layout also gives each well a \code{Gene} (strain name), \code{Row} (letter) and
@@ -65,6 +64,30 @@ Wells are named in two equivalent ways: \code{Well} is zero-padded (\code{"A01"}
 and \code{Well_ID} is not (\code{"A1"}). 96- and 384-well plates are supported.
 Plates are identified by \code{Plate_ID} in tables and by \code{uuid} in stored
 objects.
+
+A plate's \strong{format} is derived from its own wells: the smallest standard
+format (up to 1536) that holds every well in the layout. \code{Is_Edge} marks
+the outer ring of that format, so the same table may hold 96- and 384-well
+plates and each gets the right edge wells. A layout with rows or columns
+missing is still measured against the full format it belongs to.
+}
+
+\section{Well endpoints}{
+
+
+Each well of a plate is summarised by the same endpoint names everywhere,
+in tables, scores and plots:
+\describe{
+\item{\code{Growth_AUC}}{Area under the blank-corrected growth curve.}
+\item{\code{Growth_Max_OD}}{Highest blank-corrected OD.}
+\item{\code{Growth_Delta_OD}}{Highest OD minus the first one: how much the
+well grew.}
+\item{\code{Biofilm_Stain_OD}}{Blank-corrected final stain read.}
+\item{\code{Biofilm_Growth_Adjusted}}{Stain with the plate's biofilm-growth
+relation divided out, from \code{\link[=chime_decouple_biofilm]{chime_decouple_biofilm()}}.}
+}
+\code{\link[=chime_blank_correct]{chime_blank_correct()}} computes them, \code{\link[=chime_endpoints]{chime_endpoints()}} returns them for
+a dataset, and they are the \code{endpoint} argument of the scoring functions.
 }
 
 \section{Time (timezone)}{
@@ -87,10 +110,10 @@ IDs (\code{\link[=chime_storage_uuid]{chime_storage_uuid()}}), so an unchanged b
 identical files; read times are stored in the plate's \code{timezone}; the QC
 verdict and per-well QC flags are stored in \verb{@qc_flags}; the layout uses
 \code{Is_Inplate_Control}. \code{\link[=chime_validate_storage]{chime_validate_storage()}} checks an object against
-these rules and \code{\link[=chime_read_warehouse]{chime_read_warehouse()}} reads a whole warehouse.
+these rules.
 }
 
 \seealso{
 \code{\link[=chime_options]{chime_options()}}, \code{\link[=chime_read_tecan]{chime_read_tecan()}}, \code{\link[=chime_ingest_plates]{chime_ingest_plates()}},
-\code{\link[=chime_blank_correct]{chime_blank_correct()}}, \code{\link[=chime_read_warehouse]{chime_read_warehouse()}}, \code{\link[=chime_storage_plate]{chime_storage_plate()}}
+\code{\link[=chime_blank_correct]{chime_blank_correct()}}, \code{\link[=chime_storage_plate]{chime_storage_plate()}}
 }

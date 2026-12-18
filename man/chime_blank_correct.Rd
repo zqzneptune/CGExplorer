@@ -28,6 +28,14 @@ blank medians.
 In-plate untreated control wells (\code{Is_Inplate_Control == TRUE},
 optional and off by default) are never used as blanks.
 }
+\examples{
+dir <- system.file("extdata", package = "CGExplorer")
+layout <- chime_read_layout(file.path(dir, "layout.xlsx"))
+manifest <- chime_manifest(file = file.path(dir, "manifest.txt"))
+raw <- chime_ingest_plates(manifest[1:2, ], layout, raw_dir = dir)
+corrected <- chime_blank_correct(raw$kinetic_df, raw$stain_df)
+head(corrected$endpoint_df[c("Plate_ID", "Well", "Gene", "Growth_AUC", "Biofilm_Stain_OD")])
+}
 \seealso{
 \link{chime_conventions}
 }

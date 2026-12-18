@@ -1,0 +1,431 @@
+---
+title: "A chemogenomic screen from end to end"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{A chemogenomic screen from end to end}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4.2,
+                      dpi = 100, fig.align = "center")
+```
+
+A chemogenomic screen grows a library of mutants in a plate reader, with and
+without a treatment, and asks which mutants mind the treatment more than the
+rest of the library does. This vignette walks one screen through the package,
+from the files a plate reader wrote to the hits you would put in a figure.
+
+```{r setup}
+library(CGExplorer)
+```
+
+## 1. The input files
+
+A screen comes in as three kinds of file:
+
+| File | What it says | Who writes it |
+|---|---|---|
+| layout (Excel or text) | what is in each well | you |
+| manifest (text or Excel) | what each plate was, and where its readings are | you |
+| readings (text) | the optical densities, over time | the plate reader |
+
+A complete mock set comes with the package. Open the files, and replace them
+with your own in the same shape:
+
+```{r files}
+dir <- system.file("extdata", package = "CGExplorer")
+list.files(dir)
+```
+
+The mock readings have the structure of a real instrument export. The numbers
+in them are simulated and the strain, medium and treatment names are invented.
+
+### The layout file
+
+`layout.xlsx` is an Excel sheet drawn like the plate: row letters down the
+side, column numbers across the top, and the name of the strain in each cell.
+This is its top left corner, as it looks in Excel:
+
+```{r layout-file, echo = FALSE}
+sheet <- readxl::read_excel(file.path(dir, "layout.xlsx"), col_names = FALSE,
+                            col_types = "text", .name_repair = "minimal")
+corner <- as.data.frame(sheet)[1:7, 1:9]
+corner[is.na(corner)] <- ""
+knitr::kable(unname(corner[-1, ]), col.names = unlist(corner[1, ]), row.names = FALSE)
+```
+
+The well type comes from the name in the cell: `Blank` is medium without
+cells, `WT` the wild type, an empty cell an empty well, and any other name a
+library strain.
+
+```{r layout}
+layout <- chime_read_layout(file.path(dir, "layout.xlsx"))
+table(layout$Type)
+```
+
+If one of your strains is a marker that should be neither scored nor used as a
+control, say so when reading: `chime_read_layout(file, types = c(MyMarker =
+"Reference"))`. One layout describes every plate filled from the same source
+plate.
+
+A layout can also be a list, with one line per well and the type written out.
+`layout.txt` is the same layout in that shape:
+
+```{r layout-list, echo = FALSE, comment = ""}
+cat(readLines(file.path(dir, "layout.txt"), n = 6), sep = "\n")
+```
+
+`chime_read_layout()` is strict on purpose: it pads well names, refuses a
+layout that names the same well twice or uses a well type the rest of the
+package does not know, and warns when there is no blank well, because blank
+correction would then have nothing to subtract.
+
+### The manifest file
+
+`manifest.txt` is tab-delimited, with one line per plate. This is the whole
+file:
+
+```{r manifest-file, echo = FALSE, comment = ""}
+cat(readLines(file.path(dir, "manifest.txt")), sep = "\n")
+```
+
+| Column | Needed | Meaning |
+|---|---|---|
+| `Plate_ID` | yes | a name for the plate, used once |
+| `Batch_ID` | yes | plates grown together |
+| `Media` | yes | the medium |
+| `Drug` | yes | the treatment; `Untreated` marks a control plate |
+| `Bio_Rep` | yes | biological replicate number |
+| `Growth_File` | yes | the readings file this plate is in |
+| `Growth_Slot` | yes | the plate's name inside that file |
+| `Stain_File`, `Stain_Slot` | no | the same, for the biofilm stain read |
+| `Start_Date`, `Tech_Rep`, `Status_Flags` | no | notes carried along |
+| `PostSwap_Slot`, `Swap_Cycle` | no | for a plate that changed slot during the run: the new slot, and the first read taken there |
+
+```{r manifest}
+manifest <- chime_manifest(file = file.path(dir, "manifest.txt"))
+```
+
+Every medium needs at least one untreated plate, because a treatment is only
+ever measured against an untreated plate of the same medium. `chime_manifest()`
+says so if one is missing, rather than letting the gap appear later as an
+empty result. If your untreated plates carry another label, set it once with
+`chime_options(control_label = "...")`.
+
+### The readings files
+
+`reads_rep1.txt` is a Tecan text export of 384-well plates. Give the package
+the file exactly as the instrument wrote it. It is a long list of blocks, one
+per plate and read. This is the first block, cut to the first eight of its 24
+columns:
+
+```{r reads-file, echo = FALSE, comment = ""}
+lines <- readLines(file.path(dir, "reads_rep1.txt"), n = 20)
+grid <- grepl("^\t[0-9]", lines)
+lines[grid] <- vapply(strsplit(lines[grid], "\t"), function(x) {
+  paste0(paste(x[1:9], collapse = "\t"), "\t...")
+}, character(1))
+cat(lines, sep = "\n")
+```
+
+The header names the plate's slot, which is what `Growth_Slot` in the manifest
+refers to, and gives the clock time of the read. Below it is the plate itself:
+16 lines for rows A to P, and 24 tab-separated ODs for the columns.
+
+The blocks then repeat for each plate and each time point:
+
+```{r reads-headers, echo = FALSE, comment = ""}
+headers <- grep("Plate:", readLines(file.path(dir, "reads_rep1.txt")), value = TRUE)
+cat(trimws(c(headers[1:4], "...", tail(headers, 4))), sep = "\n")
+```
+
+The last two blocks come after a pause of several hours. They are the biofilm
+stain reads, which this run appended to the same file; the package tells them
+apart from growth by that pause. A stain read saved as its own file works too:
+name it in `Stain_File`.
+
+## 2. From files to a dataset
+
+`chime_ingest_plates()` finds each plate's readings and joins them to the
+layout and the manifest. `chime_dataset()` puts the result in one object, which
+everything after this uses.
+
+```{r ingest}
+raw <- chime_ingest_plates(manifest, layout, raw_dir = dir)
+ds <- chime_dataset(raw$kinetic_df, raw$stain_df, name = "mock screen")
+ds
+```
+
+The screen holds `r nrow(ds$plates)` plates: an untreated and a treated plate
+in each of three batches.
+
+```{r plates}
+ds$plates[c("Plate_ID", "Batch_ID", "Media", "Drug", "Bio_Rep", "N_Wells", "N_Reads", "Has_Stain")]
+```
+
+## 3. Preprocessing and the well endpoints
+
+A well's growth curve has to become a number before anything can be compared.
+`chime_endpoints()` blank-corrects the readings and reduces each well to its
+endpoints: the area under its growth curve, its highest and final readings,
+and its biofilm stain.
+
+```{r endpoints}
+ep <- chime_endpoints(ds)
+head(ep[c("Plate_ID", "Well", "Gene", "Type", "Growth_AUC", "Growth_Max_OD", "Biofilm_Stain_OD")])
+```
+
+`Growth_AUC` is the default endpoint throughout the package. It uses the whole
+curve rather than one reading, so it is less at the mercy of when the run
+happened to stop.
+
+```{r endpoint-spread}
+by_type <- split(ep$Growth_AUC, ep$Type)
+round(vapply(by_type, median, numeric(1), na.rm = TRUE), 2)
+```
+
+Blanks sit near zero, the library spreads widely, and the wild-type controls
+sit in the middle of it. That is what a screen should look like before
+anything else is done to it.
+
+## 4. Quality control
+
+### Looking at the wells
+
+```{r flag}
+flags <- chime_flag_wells(ds)
+table(flags$QC_Flag)
+```
+
+Three kinds of well contradict what they are supposed to be: a blank that
+grew, a control that did not, and a library well with no growth at all.
+
+Flagging deletes nothing. The flags travel with the dataset, the scoring verbs
+leave flagged wells out by default, and the plate map marks them, so the
+decision stays visible and can be undone.
+
+```{r apply-flags}
+ds <- chime_apply_flags(ds, flags)
+ds$plates[c("Plate_ID", "N_Flagged")]
+```
+
+### Judging the plates
+
+A bad well is flagged; a bad *plate* is a different matter. A plate fails only
+when its own controls say it cannot be read at all: every blank grew, so the
+medium was contaminated, or no control grew, so nothing on the plate grew for
+a reason that has nothing to do with the strains.
+
+```{r plate-qc}
+verdicts <- chime_plate_qc(ds)
+verdicts[c("Plate_ID", "N_Blank", "N_Blank_Grew", "N_Control", "N_Control_Flat", "QC_Passed")]
+ds <- chime_apply_plate_qc(ds, verdicts)
+```
+
+### Is there room to see an effect?
+
+A strain that already reads near the top of the instrument's range cannot show
+that a treatment made it grow more. `chime_detector_qc()` reports that
+separately from the scoring, which cannot tell "no effect" from "no room to
+see one".
+
+```{r detector}
+mut <- ep[ep$Type == "Mutant", ]
+det <- chime_detector_qc(mut, value_col = "Growth_AUC", read_col = "Growth_Max_OD_Raw",
+                         plate_col = "Plate_ID", screen_col = "Batch_ID",
+                         untreated = "Untreated", ceiling_od = 1.4)
+table(det$strain$Diagnostic_Status)
+```
+
+### Is a plate's pattern spatial?
+
+```{r spatial}
+d <- chime_endpoints(ds)
+d <- d[d$Type == "Mutant", ]
+d$Value <- d$Growth_AUC
+diag <- chime_spatial_diagnostic(d, replicate_col = NULL, control_label = "Untreated",
+                                 n_perm = 199)
+diag[c("Plate", "Contrast", "Edge_Amplitude", "Edge_P", "Flag")]
+```
+
+Each treated plate is compared with the untreated plates of its own batch,
+position by position, so the strain effects cancel and only a difference
+field is left. If a well's value depends on where it sits rather than on which
+strain is in it, that shows here.
+
+Only the edge profile raises a flag. Row and column ranges are reported for
+inspection but do not flag, because a layout that places related strains along
+a row would otherwise look like an artifact. That also means the test is
+aimed at the edge and corner drying that plates actually suffer from, and a
+smooth gradient across the plate's diagonal can pass it.
+
+You do not have to run this yourself. `chime_score()` runs the same test on
+the values it is about to fit, which are centred on each plate's library
+median, and detrends the plates it flags; its verdict is in `res$spatial`
+below. Run on different values, the test can reach a different verdict, so
+read that one rather than this one when you want to know what the scoring
+did.
+
+## 5. Looking at wells and plates
+
+```{r plate-map, fig.height = 4.6}
+plot_chime_plate_map(ds, ds$plates$Plate_ID[2], "Growth_AUC")
+```
+
+Flagged wells are outlined and crossed, so a QC decision is visible in the
+same picture as the data it was made from.
+
+```{r curves}
+plot_chime_growth_curves(ds, ds$plates$Plate_ID[1:2])
+```
+
+A single strain can be followed across plates:
+
+```{r one-strain}
+plot_chime_growth_curves(ds, ds$plates$Plate_ID[1:2], genes = c("g001", "g002"))
+```
+
+## 6. Scoring
+
+The package offers three methods, from the simplest to CHIME. They answer the
+same question and disagree in instructive ways.
+
+### Plate z-scores
+
+```{r zscore}
+z <- chime_score_zscore(ds)
+z
+```
+
+Each well becomes a z-score against its own plate's library wells, and a
+strain's score is the difference between its treated and untreated averages.
+There is no model and no sharing of information between strains, so there is
+no p-value either: a hit is called on the size of the difference alone.
+
+### Quick scoring
+
+```{r quick}
+q <- chime_score_quick(ds)
+q
+```
+
+A moderated t-test per strain. Fast, and enough to see whether a selection of
+plates is worth a full analysis.
+
+### CHIME
+
+```{r chime}
+res <- chime_score(ds)
+res
+```
+
+CHIME is Chemogenomic Hierarchical Interaction Modeling with Empirical Bayes.
+It adds what the other two leave out: the spatial safeguard, weighting for
+plates that are noisier than their neighbours, blocking on batch, and
+empirical-Bayes moderation, which lets strains lend each other information
+about how variable a measurement of this kind is.
+
+```{r chime-hits}
+head(chime_hits(res)[c("Drug", "Gene", "Score", "SE", "Q_Value", "Direction")])
+```
+
+`Score` is in log2 units: `-1` means the strain grew half as well under the
+treatment as the rest of the library did.
+
+### Which plates were down-weighted, and why
+
+```{r weights}
+res$plate_weights
+res$spatial[c("Plate", "Edge_Amplitude", "Edge_P", "Flag")]
+```
+
+Nothing in that is silent. A run records the settings it used:
+
+```{r settings}
+res$settings$preset
+res$settings$weight_mode
+res$notes
+```
+
+### Comparing the three
+
+```{r compare}
+hits <- function(r) sum(r$scores$Hit)
+data.frame(method = c("plate z-score", "quick", "CHIME"),
+           hits = c(hits(z), hits(q), hits(res)))
+```
+
+A longer list is not a better one. `vignette("chime-method")` compares the
+three on a screen whose true effects are known.
+
+```{r volcano}
+plot_chime_volcano(res)
+```
+
+```{r profile}
+plot_chime_profile(res, chime_hits(res)$Gene[1])
+```
+
+## 7. The biofilm endpoint
+
+A well with more cells in it stains more, whether or not those cells build
+more biofilm. `chime_decouple_biofilm()` removes that part of the signal by
+fitting the stain against growth within each plate, robustly, so that the
+strains which do have a biofilm phenotype stand out from the line rather than
+bending it.
+
+```{r biofilm}
+ep2 <- chime_decouple_biofilm(chime_endpoints(ds))
+head(attr(ep2, "slopes"))
+```
+
+A slope near 1 means the stain tracked growth almost exactly. The adjusted
+endpoint can then be scored like any other:
+
+```{r biofilm-score}
+bio <- chime_score(ds, endpoint = "Biofilm_Growth_Adjusted")
+bio
+```
+
+## 8. Getting the results out
+
+```{r export}
+out <- chime_export(res, file.path(tempdir(), "my_screen"))
+basename(out)
+```
+
+The settings file records the engine's settings, the package version and when
+the run happened, so a result found later can be traced back to the run that
+made it. `chime_result_code()` turns those settings back into the R code that
+reproduces it:
+
+```{r code}
+cat(chime_result_code(res, dataset_file = "my_screen.rds"), sep = "\n")
+```
+
+Figures are saved with `ggplot2::ggsave()`, since every plot here is a
+`ggplot` object:
+
+```{r save-figure, eval = FALSE}
+ggplot2::ggsave("volcano.png", plot_chime_volcano(res), width = 7, height = 5, dpi = 300)
+```
+
+And the dataset itself, QC decisions and all, is one file:
+
+```{r save-dataset, eval = FALSE}
+chime_write_dataset(ds, "my_screen.rds")
+```
+
+## Where to go next
+
+* `vignette("chime-method")` explains what the estimator does and why.
+* `?chime_conventions` lists the well types, endpoint names and treatment
+  labels the package expects.
+* `?chime_simulate` makes screens to try a method against, with a ground
+  truth to check it with.
+
+```{r session}
+sessionInfo()
+```

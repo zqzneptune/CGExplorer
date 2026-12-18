@@ -18,7 +18,7 @@ chime_ingest_plates(manifest, layout, raw_dir, platform = NA_character_)
 
 \item{raw_dir}{Directory that the manifest file paths are relative to.}
 
-\item{platform}{Value stored in the \code{Platform} column (e.g. operator code).}
+\item{platform}{Value stored in the \code{Platform} column (e.g. reader name).}
 }
 \value{
 A list with \code{kinetic_df} (one row per well and growth read, with
@@ -38,6 +38,13 @@ layouts carry untreated control wells inside every plate; most screens do
 not. If \code{layout} has a logical \code{Is_Inplate_Control} column, those wells are
 carried through and later excluded from blank correction by
 \code{\link[=chime_blank_correct]{chime_blank_correct()}}. Without it, the column is added as \code{FALSE}.
+}
+\examples{
+dir <- system.file("extdata", package = "CGExplorer")
+layout <- chime_read_layout(file.path(dir, "layout.xlsx"))
+manifest <- chime_manifest(file = file.path(dir, "manifest.txt"))
+raw <- chime_ingest_plates(manifest[1:2, ], layout, raw_dir = dir)
+chime_dataset(raw$kinetic_df, raw$stain_df)
 }
 \seealso{
 \link{chime_conventions} for well types, in-plate controls and treatment labels.

@@ -1,0 +1,126 @@
+url: https://zqzneptune.github.io/CGExplorer/
+
+template:
+  bootstrap: 5
+
+reference:
+- title: Datasets
+  desc: >
+    A screen, as the package holds it: readings, wells, plates and the
+    decisions made about them.
+  contents:
+  - chime_dataset
+  - chime_read_dataset
+  - chime_write_dataset
+  - chime_select
+  - chime_check_selection
+  - chime_kinetic_df
+  - chime_endpoints
+  - chime_conventions
+  - chime_options
+
+- title: Reading a screen in
+  desc: From the plate reader's files to a dataset.
+  contents:
+  - chime_read_layout
+  - chime_manifest
+  - chime_read_tecan
+  - chime_ingest_plates
+  - chime_blank_correct
+  - chime_growth_cutoff_cycle
+  - chime_trapz_auc
+
+- title: Quality control
+  desc: Looking at the wells and the plates before believing them.
+  contents:
+  - chime_flag_wells
+  - chime_apply_flags
+  - chime_plate_qc
+  - chime_apply_plate_qc
+  - chime_detector_qc
+  - chime_spatial_diagnostic
+
+- title: Scoring
+  desc: CHIME, and two simpler methods to compare it with.
+  contents:
+  - chime_score
+  - chime_preset
+  - chime_score_quick
+  - chime_score_zscore
+  - chime_decouple_biofilm
+  - chime_hits
+  - chime_compare_results
+  - chime_result_code
+
+- title: Plots
+  contents:
+  - starts_with("plot_chime")
+  - chime_theme
+
+- title: Simulated screens
+  desc: >
+    Screens built from parameters, with a ground truth to check a method
+    against.
+  contents:
+  - chime_simulate
+  - chime_artifacts
+  - chime_truth
+  - chime_example_dataset
+
+- title: Results out
+  contents:
+  - chime_export
+
+- title: Storage
+  desc: The record a data warehouse keeps of a plate.
+  contents:
+  - starts_with("chime_storage")
+  - chime_validate_storage
+
+- title: The application
+  contents:
+  - run_cgexplorer_app
+
+- title: Plate and batch objects
+  desc: >
+    S4 classes for single plates and batches, a registry to keep them in, and
+    functions that work on them directly.
+  contents:
+  - Batch-class
+  - Plate-class
+  - PlateRegistry-class
+  - CGExplorer-generics
+  - CGExplorer-package
+  - new_registry
+  - load_registry
+  - save_registry
+  - new_batch
+  - new_plate
+  - add_batch
+  - add_plate
+  - add_layout
+  - get_layout
+  - remove_batch
+  - remove_plate
+  - remove_layout
+  - update_plate
+  - merge_plates
+  - validate_batch_plates
+  - parse_tecan_txt
+  - parse_plate_layout
+  - subtract_plate_blanks
+  - extract_growth_metrics
+  - extract_biofilm_metrics
+  - compute_relative_biofilm
+  - detect_staining_jump
+  - export_batch_growth_curves_pdf
+  - plot_plate_qc_layout
+  - plot_multi_strain_growth_curves
+  - plot_replicate_growth_curves
+
+articles:
+- title: Articles
+  navbar: ~
+  contents:
+  - CGExplorer
+  - chime-method

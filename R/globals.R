@@ -26,6 +26,7 @@ if (getRversion() >= "2.15.1") {
     "sd_log_cg", "tooltip_text",
     "x_coord", "y_coord", "z_score",
     "Date_Str", "OD_Plot", "Panel_Title",
-    ".__trt__"
+    ".__trt__", ".w", ".wt_val", "y_norm", "y_raw", "y_ctrl", "f", "ed",
+    "Plate_Weight", "Condition", "Edge_Amplitude", "Z"
   ))
 }

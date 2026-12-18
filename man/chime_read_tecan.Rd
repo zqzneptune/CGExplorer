@@ -18,9 +18,24 @@ Parses every \verb{Plate:} block of a Tecan plain-text export into long format.
 Cycles are numbered per plate slot in file order, so appended staining reads
 get the highest cycle numbers of their slot.
 }
-\examples{
-\dontrun{
-od <- chime_read_tecan("raw/run1_growth_OD.txt")
-table(od$Slot)
+\details{
+The export is plain text. Every read of every plate is one block: a title
+line, a header with the plate's slot and the clock time, and the plate as
+16 lines of 24 tab-separated ODs, row A first (shortened here):
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{Results of Photometric1
+
+	Plate: S1L1; Date: 2026/01/05; Time: 09:00:00 - Wavelength: 594
+
+	0.107	0.100	0.117	...
+	0.106	0.103	0.101	...
+	...
+}\if{html}{\out{</div>}}
 }
+\examples{
+f <- system.file("extdata", "reads_rep1.txt", package = "CGExplorer")
+substr(readLines(f, n = 8), 1, 60)
+od <- chime_read_tecan(f)
+head(od)
+table(od$Slot, od$Cycle)[, 1:4]
 }

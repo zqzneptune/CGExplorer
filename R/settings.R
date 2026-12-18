@@ -88,7 +88,7 @@ chime_options <- function(..., reset = FALSE) {
 #' The conventions CGExplorer expects in plate layouts, plate metadata and
 #' read tables, and how the package settings ([chime_options()]) relate to
 #' them. Every function in the package follows these rules, so data prepared
-#' once can be used in the console and in the app alike.
+#' once can be used everywhere.
 #'
 #' @section Untreated control plates (control_label):
 #'
@@ -115,8 +115,7 @@ chime_options <- function(..., reset = FALSE) {
 #'   \item{`Reference`}{A reference strain that is neither wild type nor a
 #'     library mutant (for example a complemented or marker strain). It never
 #'     sets a wild-type baseline and is never scored as a mutant.
-#'     [chime_read_warehouse()] can assign it from gene names with
-#'     `reference_pattern`; by default no well is a reference.}
+#'     Set it in the layout; no well is a reference unless the layout says so.}
 #'   \item{`Empty`}{No sample. Ignored.}
 #' }
 #' A layout also gives each well a `Gene` (strain name), `Row` (letter) and
@@ -139,6 +138,28 @@ chime_options <- function(..., reset = FALSE) {
 #' Plates are identified by `Plate_ID` in tables and by `uuid` in stored
 #' objects.
 #'
+#' A plate's **format** is derived from its own wells: the smallest standard
+#' format (up to 1536) that holds every well in the layout. `Is_Edge` marks
+#' the outer ring of that format, so the same table may hold 96- and 384-well
+#' plates and each gets the right edge wells. A layout with rows or columns
+#' missing is still measured against the full format it belongs to.
+#'
+#' @section Well endpoints:
+#'
+#' Each well of a plate is summarised by the same endpoint names everywhere,
+#' in tables, scores and plots:
+#' \describe{
+#'   \item{`Growth_AUC`}{Area under the blank-corrected growth curve.}
+#'   \item{`Growth_Max_OD`}{Highest blank-corrected OD.}
+#'   \item{`Growth_Delta_OD`}{Highest OD minus the first one: how much the
+#'     well grew.}
+#'   \item{`Biofilm_Stain_OD`}{Blank-corrected final stain read.}
+#'   \item{`Biofilm_Growth_Adjusted`}{Stain with the plate's biofilm-growth
+#'     relation divided out, from [chime_decouple_biofilm()].}
+#' }
+#' [chime_blank_correct()] computes them, [chime_endpoints()] returns them for
+#' a dataset, and they are the `endpoint` argument of the scoring functions.
+#'
 #' @section Time (timezone):
 #'
 #' Read times are the plate reader's clock time. [chime_read_tecan()] returns
@@ -156,10 +177,10 @@ chime_options <- function(..., reset = FALSE) {
 #' identical files; read times are stored in the plate's `timezone`; the QC
 #' verdict and per-well QC flags are stored in `@qc_flags`; the layout uses
 #' `Is_Inplate_Control`. [chime_validate_storage()] checks an object against
-#' these rules and [chime_read_warehouse()] reads a whole warehouse.
+#' these rules.
 #'
 #' @seealso [chime_options()], [chime_read_tecan()], [chime_ingest_plates()],
-#'   [chime_blank_correct()], [chime_read_warehouse()], [chime_storage_plate()]
+#'   [chime_blank_correct()], [chime_storage_plate()]
 #' @name chime_conventions
 #' @aliases CGExplorer-conventions
 NULL

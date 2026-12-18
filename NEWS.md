@@ -1,42 +1,77 @@
-# CGExplorer NEWS
+# CGExplorer 0.5.0.9000
 
-## CGExplorer (development version, to be released as 0.6.0)
+## Reading a screen in
 
-Version 0.5.0 is skipped: that number was used by an unreleased snapshot.
+* `chime_read_layout()` reads and checks a plate layout: an Excel sheet drawn
+  like the plate, or a list with one line per well. `chime_manifest()` does
+  the same for the per-plate manifest. Both take `.xlsx`, tab-delimited
+  `.txt` and `.tsv`, and `.csv` files.
+* `chime_read_tecan()` reads the plate reader's text export, and
+  `chime_ingest_plates()` assembles the plates: it stitches plates that moved
+  slot mid-run, separates growth from staining reads and takes the final stain
+  read.
+* A complete set of mock input files comes with the package, in
+  `system.file("extdata", package = "CGExplorer")`: a layout, in Excel and as text, a
+  manifest and three plate reader exports. The examples and `vignette("CGExplorer")` start
+  from them.
 
-### New Features
-- `chime_read_warehouse()` reads plates stored in a chemogenomics data
-  warehouse straight into the CHIME ingest tables, with optional checksum
-  verification of frozen batches.
-- `chime_storage_plate()`, `chime_storage_batch()`, `chime_validate_storage()`,
+## Preprocessing and quality control
+
+* `chime_blank_correct()`, `chime_endpoints()`, `chime_trapz_auc()` and
+  `chime_growth_cutoff_cycle()` turn readings into well endpoints. Wells with
+  no usable reading get `NA` endpoints.
+* `chime_flag_wells()` and `chime_apply_flags()` flag wells that contradict
+  what they are supposed to be, without deleting anything.
+* `chime_plate_qc()` and `chime_apply_plate_qc()` judge each plate on its own
+  controls.
+* `chime_detector_qc()` reports whether a strain's readings leave room for a
+  treatment effect to be seen at all.
+* `chime_spatial_diagnostic()` tests a plate for values that depend on where
+  a well sits rather than what is in it.
+* Plate edges follow the plate's own format (96, 384 or 1536 wells).
+
+## Scoring
+
+* `chime_score()` scores a screen with CHIME (Chemogenomic Hierarchical
+  Interaction Modeling with Empirical Bayes): plate-centred log2 values, a
+  spatial safeguard, plate weighting gated on the residual MAD, and a
+  hierarchical linear model with empirical-Bayes moderation. The default
+  settings reproduce the published benchmark engine exactly.
+* `chime_preset()` holds the engine's settings as named presets
+  (`"benchmark"`, `"robust"`, `"none"`), and any of them can be overridden by
+  name. A run records what it used.
+* `chime_decouple_biofilm()` removes the part of a biofilm stain that is
+  explained by growth, robustly and within each plate.
+* The app (`run_cgexplorer_app()`) scores with CHIME or with quick scoring,
+  and shows the plates each run weighted down or corrected.
+* `chime_score_quick()` and `chime_score_zscore()` are simpler methods to
+  compare with. `chime_compare_results()` shows what moved between two runs.
+* `score_batch_dataset()`, `score_batch_metric_combined()`,
+  `huber_pheno_stats()`, `filter_low_growth_mutants()`, `score_batch()` and
+  `get_scores()` are removed; use `chime_score()`.
+
+## Plots and export
+
+* `plot_chime_plate_map()`, `plot_chime_growth_curves()`,
+  `plot_chime_volcano()` and `plot_chime_profile()`.
+* `chime_export()` writes a result as files: scores, hits, plates, the
+  settings used and the run's notes. `chime_result_code()` gives the code that
+  reproduces it, for every scoring method.
+
+## Simulated screens
+
+* `chime_simulate()`, `chime_artifacts()` and `chime_truth()` build a screen
+  from parameters, with plate artifacts and a ground truth to check a method
+  against.
+
+## Settings and storage
+
+* `chime_options()` holds two settings: `control_label`, the treatment label
+  of untreated control plates (default `"Untreated"`), and `timezone`
+  (default `"UTC"`). `?chime_conventions` is the reference for labels, well
+  types, well names, time and the storage format.
+* Layouts mark optional in-plate untreated wells with `Is_Inplate_Control`.
+* `chime_storage_plate()`, `chime_storage_batch()`, `chime_validate_storage()`,
   `chime_storage_schema()` and `chime_storage_uuid()` define the storage
   format (schema 2): reproducible IDs, correct read times, and QC stored with
   the plate.
-- CHIME ingest: `chime_read_tecan()`, `chime_growth_cutoff_cycle()`,
-  `chime_trapz_auc()`, `chime_ingest_plates()`, `chime_blank_correct()`.
-- `chime_options()`: the package's two settings, shared by every function and
-  the app: `control_label` (the treatment label of untreated control plates,
-  default `"Untreated"`) and `timezone` (default `"UTC"`).
-  `run_cgexplorer_app()` accepts both.
-- `?chime_conventions`: one reference for treatment labels, well types
-  (including `Reference`), optional in-plate controls, well naming, time and
-  the storage format.
-
-### Removed
-- The v0.4 scoring (`score_batch_dataset()`, `score_batch_metric_combined()`,
-  `huber_pheno_stats()`, `filter_low_growth_mutants()`, the `score_batch()` and
-  `get_scores()` methods) and the app's Scoring tab. CHIME scoring replaces them.
-
-### Changed
-- The untreated control label is no longer fixed; it is the `control_label`
-  setting. A plate without a treatment is shown as "Unspecified".
-- Layouts use `Is_Inplate_Control` (renamed) for the optional
-  in-plate untreated wells.
-- The default time zone of new `Plate` objects is `"UTC"`.
-- The upload and plate-edit forms offer media and treatments from the loaded
-  data only.
-
-## CGExplorer 0.4.0 and earlier
-
-Versions up to 0.4.0 were development releases. Their scoring has been removed
-(see above) and they are no longer distributed.

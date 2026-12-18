@@ -2,17 +2,39 @@
 % Please edit documentation in R/run_app.R
 \name{run_cgexplorer_app}
 \alias{run_cgexplorer_app}
-\title{Run the Shiny Application}
+\title{Run the CGExplorer app}
 \usage{
-run_cgexplorer_app(control_label = NULL, timezone = NULL, ...)
+run_cgexplorer_app(
+  dataset = NULL,
+  control_label = NULL,
+  timezone = NULL,
+  max_upload_mb = 2048,
+  ...
+)
 }
 \arguments{
+\item{dataset}{Optional dataset to open at start: a path to a dataset file
+or a \code{\link[=chime_dataset]{chime_dataset()}} object.}
+
 \item{control_label, timezone}{Optional package settings for this session
 (see \code{\link[=chime_options]{chime_options()}} and \link{chime_conventions}). \code{NULL} keeps the
 current setting.}
 
-\item{...}{arguments to pass to golem_opts.}
+\item{max_upload_mb}{Largest dataset file that can be uploaded through the
+browser (default 2048 MB). Opening a local path has no limit.}
+
+\item{...}{Passed to \code{\link[shiny:shinyApp]{shiny::shinyApp()}} \code{options} (for example
+\code{launch.browser}, \code{port}).}
+}
+\value{
+A Shiny app object; printing it runs the app.
 }
 \description{
-Run the Shiny Application
+Opens the app in a browser. Open a dataset file (see \code{\link[=chime_dataset]{chime_dataset()}}) in
+the sidebar, or pass one here.
+}
+\examples{
+if (interactive()) {
+  run_cgexplorer_app(chime_example_dataset())
+}
 }

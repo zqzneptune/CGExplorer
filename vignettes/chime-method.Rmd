@@ -1,0 +1,186 @@
+---
+title: "The CHIME method"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{The CHIME method}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4.2, dpi = 100)
+```
+
+```{r setup}
+library(CGExplorer)
+```
+
+CHIME is **Chemogenomic Hierarchical Interaction Modeling with Empirical
+Bayes**. This vignette explains what it does and why each part is there. The
+short version: scoring a chemogenomic screen is hard not because the
+statistics are exotic but because a plate is a physical object, and most of
+what goes wrong with it looks like biology.
+
+## The question
+
+For strain *g* and treatment *d*, CHIME estimates
+
+> how much worse (or better) *g* grows under *d* **than the rest of the
+> library does**,
+
+in log2 units, with a standard error and a q-value.
+
+The phrase "than the rest of the library does" is the whole design. A
+treatment that halves everyone's growth is not a result about any strain; it
+is a result about the treatment. Centring every well on its own plate's
+library median removes it, and leaves the strain-by-treatment interaction,
+which is what a chemogenomic screen is for.
+
+## Step 1: one number per well, then one per strain and plate
+
+```{r pipeline}
+ds <- chime_simulate(n_screens = 3, seed = 21)
+ep <- chime_endpoints(ds)
+nrow(ep)
+```
+
+Each well becomes `Growth_AUC`, the area under its growth curve. Values are
+taken to log2, because a treatment effect is multiplicative: a strain that
+grows half as well is `-1` whether it started high or low.
+
+Then each well is centred on the median of its plate's library wells, and the
+wells of one strain on one plate are collapsed to their median. The library
+median is used rather than the wild-type control wells because there are
+hundreds of library wells and only a handful of controls, so the median is
+the steadier reference, and it is measured in the same conditions as the
+strain it is being compared to.
+
+## Step 2: the spatial safeguard
+
+Plates dry from the edge inwards. A gradient across a plate makes every
+strain near that edge look sensitive, and nothing in a model of strains can
+tell the difference, because the strains near that edge really did grow less.
+
+So CHIME looks, before it fits. Each treated plate is compared with the
+untreated plates of its batch, position by position; strain effects cancel,
+and what is left is a field over the plate. If the mean of that field by
+distance from the edge varies more than permuting the values across the same
+positions would produce, the plate is flagged.
+
+```{r spatial}
+dirty <- chime_simulate(n_screens = 3, seed = 6,
+                        artifacts = chime_artifacts(edge = 0.15, evaporation_plates = 1))
+res <- chime_score(dirty)
+res$spatial[c("Plate", "Edge_Amplitude", "Edge_P", "Flag")]
+```
+
+A flagged plate is detrended with a surface in row, column and distance from
+the edge, fitted robustly so that real hits, which are outliers to the
+surface, do not bend it.
+
+Three things stop that correction from manufacturing results:
+
+* the surface is fitted on the **difference** against control plates, so it
+  cannot absorb a treatment effect that is the same everywhere;
+* the degrees of freedom the surface used are charged to the fit's residual
+  degrees of freedom, so a corrected plate buys its correction with
+  confidence rather than getting it free;
+* the contrast of a flagged plate is held to a raised null floor: on a plate
+  we have just admitted is distorted, a small effect is not enough.
+
+```{r floor}
+chime_preset("benchmark")$flagged_treat_lfc
+```
+
+## Step 3: plate weights
+
+Some plates are simply noisier. Weighting them down helps; weighting a clean
+plate down for no reason adds jitter to every score on it. CHIME therefore
+uses a one-sided gate: it fits once without weights, takes each plate's
+residual MAD, and down-weights only plates above `gate_mad_ratio` times the
+median. Clean plates keep weight exactly 1.
+
+```{r weights}
+chime_preset("benchmark")[c("weight_mode", "gate_mad_ratio")]
+chime_score(chime_simulate(n_screens = 3, seed = 21))$plate_weights
+```
+
+Plate weighting moves hit counts, so it is a setting rather than something
+that happens quietly, and `chime_preset("none")` turns it off to show what it
+was doing.
+
+## Step 4: the model, and the moderation
+
+For each treatment, each strain gets a linear model of its centred values on
+treated-versus-untreated, blocked on batch. A chemogenomic screen has three
+or four plates per arm, so the per-strain variance estimate is poor: with
+three plates, one unlucky well makes a strain look either significant or
+silent.
+
+Empirical Bayes fixes exactly this. Variances are shrunk towards the trend
+across all strains, which is a statement about the assay: measurements of
+this kind, at this signal level, vary by about this much. A strain whose
+variance is implausibly small is not allowed to claim certainty it has not
+earned.
+
+```{r fit}
+res <- chime_score(chime_simulate(n_screens = 3, seed = 21))
+head(res$scores[c("Gene", "Score", "SE", "CI_Low", "CI_High", "t", "Q_Value")], 3)
+```
+
+q-values are Benjamini-Hochberg within each medium and treatment, because
+that is the family a hit list is read from.
+
+## What it buys
+
+On a simulated screen, where the answer is known:
+
+```{r compare}
+ds <- chime_simulate(n_screens = 3, seed = 21)
+truth <- chime_truth(ds)
+agree <- function(r) {
+  m <- merge(r$scores, truth, by = c("Gene", "Media", "Drug"))
+  data.frame(found = sum(m$Hit & m$Is_Hit_Growth),
+             missed = sum(!m$Hit & m$Is_Hit_Growth),
+             false_positive = sum(m$Hit & !m$Is_Hit_Growth))
+}
+rbind(`plate z-score` = agree(chime_score_zscore(ds)),
+      quick = agree(chime_score_quick(ds)),
+      CHIME = agree(chime_score(ds)))
+```
+
+## What it does not do
+
+* **It cannot see what the instrument could not measure.** A strain reading
+  near the top of the detector's range cannot show that a treatment helped
+  it. `chime_detector_qc()` reports that; the scoring cannot.
+* **It does not test for a spatial pattern other than at the edge.** The
+  diagnostic flags the edge and corner drying that plates suffer from. A
+  smooth gradient along a plate's diagonal can pass it.
+* **It assumes the library is mostly unaffected.** Centring on the library
+  median is a statement that most strains are not hits. In a screen where a
+  treatment moves most of the library, that assumption fails, and the scores
+  measure departures from a shifted centre.
+* **It does not know what a hit means.** A q-value below 0.05 says a strain
+  behaved differently from the library, not that the difference matters.
+
+## Settings, and why they are settings
+
+```{r presets}
+str(chime_preset("benchmark"))
+```
+
+The default reproduces the published benchmark engine. To try another
+configuration, name the setting:
+
+```{r override}
+res_strict <- chime_score(ds, treat_lfc = 0.5)
+sum(res_strict$scores$Hit)
+```
+
+Every run records the settings it used, and `chime_compare_results()` shows
+what moved between two of them.
+
+```{r session}
+sessionInfo()
+```

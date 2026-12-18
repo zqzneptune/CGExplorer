@@ -127,8 +127,7 @@ parse_plate_layout <- function(filepath) {
         Gene %in% c("WT", "pos") ~ "WT_Control",
         TRUE ~ "Mutant"
       ),
-      Is_Edge = (Row == LETTERS[1] | Row == LETTERS[n_rows] | 
-                 as.integer(Column) == 1 | as.integer(Column) == n_cols),
+      Is_Edge = .chime_is_edge(Row, Column, n_rows = n_rows, n_cols = n_cols),
       Is_Inplate_Control = FALSE # optional in-plate controls; see ?chime_conventions
     ) %>%
     dplyr::group_by(Gene) %>%

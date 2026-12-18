@@ -17,14 +17,30 @@
 #' Cycles are numbered per plate slot in file order, so appended staining reads
 #' get the highest cycle numbers of their slot.
 #'
+#' @details
+#' The export is plain text. Every read of every plate is one block: a title
+#' line, a header with the plate's slot and the clock time, and the plate as
+#' 16 lines of 24 tab-separated ODs, row A first (shortened here):
+#'
+#' ```
+#' Results of Photometric1
+#'
+#' 	Plate: S1L1; Date: 2026/01/05; Time: 09:00:00 - Wavelength: 594
+#'
+#' 	0.107	0.100	0.117	...
+#' 	0.106	0.103	0.101	...
+#' 	...
+#' ```
+#'
 #' @param path Path to the Tecan `.txt` export.
 #' @return A data.frame with columns `Slot`, `Cycle`, `DateTime` (POSIXct, UTC),
 #'   `Well` (e.g. `"A01"`), `Row`, `Col` and `OD`: one row per well and read.
 #' @examples
-#' \dontrun{
-#' od <- chime_read_tecan("raw/run1_growth_OD.txt")
-#' table(od$Slot)
-#' }
+#' f <- system.file("extdata", "reads_rep1.txt", package = "CGExplorer")
+#' substr(readLines(f, n = 8), 1, 60)
+#' od <- chime_read_tecan(f)
+#' head(od)
+#' table(od$Slot, od$Cycle)[, 1:4]
 #' @export
 chime_read_tecan <- function(path) {
   if (!file.exists(path)) stop("Raw file not found: ", path)
@@ -134,7 +150,7 @@ chime_trapz_auc <- function(t_hr, y) {
 #' @param layout data.frame with `Well`, `Gene`, `Type` and, optionally,
 #'   `Is_Inplate_Control` (see Details).
 #' @param raw_dir Directory that the manifest file paths are relative to.
-#' @param platform Value stored in the `Platform` column (e.g. operator code).
+#' @param platform Value stored in the `Platform` column (e.g. reader name).
 #' @details
 #' **In-plate untreated controls are optional and off by default.** Some
 #' layouts carry untreated control wells inside every plate; most screens do
@@ -145,6 +161,12 @@ chime_trapz_auc <- function(t_hr, y) {
 #'   `Time_Hr` from the plate's first read) and `stain_df` (`Plate_ID`, `Well`,
 #'   `Biofilm_Stain_OD_Raw`, `Stain_Cycle_Used`).
 #' @seealso [chime_conventions] for well types, in-plate controls and treatment labels.
+#' @examples
+#' dir <- system.file("extdata", package = "CGExplorer")
+#' layout <- chime_read_layout(file.path(dir, "layout.xlsx"))
+#' manifest <- chime_manifest(file = file.path(dir, "manifest.txt"))
+#' raw <- chime_ingest_plates(manifest[1:2, ], layout, raw_dir = dir)
+#' chime_dataset(raw$kinetic_df, raw$stain_df)
 #' @export
 chime_ingest_plates <- function(manifest, layout, raw_dir, platform = NA_character_) {
   pm <- as.data.frame(manifest, stringsAsFactors = FALSE)
@@ -228,6 +250,18 @@ chime_ingest_plates <- function(manifest, layout, raw_dir, platform = NA_charact
   list(kinetic_df = kinetic_df, stain_df = stain_df)
 }
 
+# max(), min() and "the value at the first or last time" over readings that
+# may all be missing: NA rather than -Inf and an empty-set warning.
+.chime_max <- function(x) if (any(is.finite(x))) max(x, na.rm = TRUE) else NA_real_
+.chime_min <- function(x) if (any(is.finite(x))) min(x, na.rm = TRUE) else NA_real_
+.chime_at <- function(v, t, first = TRUE) {
+  ok <- is.finite(t) & is.finite(v)
+  if (!any(ok)) return(NA_real_)
+  i <- which(ok)
+  i[[if (first) which.min(t[ok]) else which.max(t[ok])]] -> j
+  v[[j]]
+}
+
 #' Blank-correct growth and stain reads and extract well endpoints
 #'
 #' Subtracts the per-plate, per-cycle median of the clean `Blank` wells from
@@ -245,6 +279,13 @@ chime_ingest_plates <- function(manifest, layout, raw_dir, platform = NA_charact
 #' @return A list with `kinetic_df` (adds `Blank_Med_OD`, `OD_BlankSub`) and
 #'   `endpoint_df` (one row per plate and well).
 #' @seealso [chime_conventions]
+#' @examples
+#' dir <- system.file("extdata", package = "CGExplorer")
+#' layout <- chime_read_layout(file.path(dir, "layout.xlsx"))
+#' manifest <- chime_manifest(file = file.path(dir, "manifest.txt"))
+#' raw <- chime_ingest_plates(manifest[1:2, ], layout, raw_dir = dir)
+#' corrected <- chime_blank_correct(raw$kinetic_df, raw$stain_df)
+#' head(corrected$endpoint_df[c("Plate_ID", "Well", "Gene", "Growth_AUC", "Biofilm_Stain_OD")])
 #' @export
 chime_blank_correct <- function(kinetic_df, stain_df, phage_qc = NULL) {
   if (!"Is_Inplate_Control" %in% names(kinetic_df)) kinetic_df$Is_Inplate_Control <- FALSE
@@ -288,12 +329,14 @@ chime_blank_correct <- function(kinetic_df, stain_df, phage_qc = NULL) {
     ) %>%
     dplyr::summarise(
       N_Growth_Cycles = dplyr::n(),
-      Growth_Duration_Hr = max(Time_Hr, na.rm = TRUE) - min(Time_Hr, na.rm = TRUE),
-      Growth_Start_OD = OD_BlankSub[which.min(Time_Hr)],
-      Growth_Max_OD = max(OD_BlankSub, na.rm = TRUE),
-      Growth_Max_OD_Raw = max(OD, na.rm = TRUE),
-      Growth_End_OD = OD_BlankSub[which.max(Time_Hr)],
-      Growth_Delta_OD = max(OD_BlankSub, na.rm = TRUE) - OD_BlankSub[which.min(Time_Hr)],
+      # A well with no usable reading has no endpoints: say so with NA rather
+      # than letting max() of nothing return -Inf.
+      Growth_Duration_Hr = .chime_max(Time_Hr) - .chime_min(Time_Hr),
+      Growth_Start_OD = .chime_at(OD_BlankSub, Time_Hr, first = TRUE),
+      Growth_Max_OD = .chime_max(OD_BlankSub),
+      Growth_Max_OD_Raw = .chime_max(OD),
+      Growth_End_OD = .chime_at(OD_BlankSub, Time_Hr, first = FALSE),
+      Growth_Delta_OD = .chime_max(OD_BlankSub) - .chime_at(OD_BlankSub, Time_Hr, first = TRUE),
       Growth_AUC = chime_trapz_auc(Time_Hr, OD_BlankSub),
       .groups = "drop"
     ) %>%
@@ -301,7 +344,7 @@ chime_blank_correct <- function(kinetic_df, stain_df, phage_qc = NULL) {
     dplyr::left_join(stain_blank, by = "Plate_ID") %>%
     dplyr::mutate(
       Biofilm_Stain_OD = ifelse(is.finite(Biofilm_Stain_OD_Raw), pmax(Biofilm_Stain_OD_Raw - Blank_Med_Stain, 0), NA_real_),
-      Is_Edge = ifelse(Row %in% c("A", "P") | Col %in% c(1L, 24L), "Y", "N"),
+      Is_Edge = .chime_edge_flag(Plate_ID, Row, Col),
       Is_Not_Growing = ifelse(Growth_Delta_OD < 0.02, "Y", "N"),
       # Compatibility aliases used by the downstream CHIME modules
       Batch = Batch_ID,
