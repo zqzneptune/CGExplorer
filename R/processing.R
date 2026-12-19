@@ -114,6 +114,6 @@ compute_relative_biofilm <- function(growth_m, biofilm_m) {
   
   grp_cols <- intersect(names(growth_m), c("Row", "Column", "Well_ID", "Type", "Gene", "Rep_Suffix", "Is_Edge", "Is_Inplate_Control"))
   
-  dplyr::inner_join(growth_m, biofilm_m, by = grp_cols) %>%
+  dplyr::left_join(growth_m, biofilm_m, by = grp_cols) %>%
     dplyr::mutate(Biofilm_Score_RB = Biofilm_Mean_OD / pmax(Growth_Endpoint_OD, 0.001))
 }
