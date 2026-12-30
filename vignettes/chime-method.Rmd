@@ -1,0 +1,276 @@
+---
+title: "The CHIME method"
+author: Qingzhou Zhang
+output:
+  BiocStyle::html_document:
+    toc: true
+    toc_float: true
+vignette: >
+  %\VignetteIndexEntry{The CHIME method}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r options, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4.2, dpi = 100)
+```
+
+```{r install, eval = FALSE}
+if (!requireNamespace("BiocManager", quietly = TRUE)) install.packages("BiocManager")
+BiocManager::install("CGExplorer")
+```
+
+```{r setup}
+library(CGExplorer)
+```
+
+CHIME is **Chemogenomic Hierarchical Interaction Modeling with Empirical
+Bayes**. This vignette explains what it does, why each part is there, and when
+it helps. The short version: scoring a chemogenomic screen is hard not because
+the statistics are exotic but because a plate is a physical object, and much of
+what goes wrong with it looks like biology.
+
+*Hierarchical* describes how strains share information. Each strain has its own
+linear model, fitted with limma. Above those models sit two distributions
+estimated from the whole library: one for the residual variances and one for
+the effects. It is not a mixed model with random plate effects.
+
+## The question
+
+For each strain and treatment, CHIME estimates
+
+> how much worse (or better) the strain grows under the treatment **than the
+> rest of the library does**,
+
+on a log2 scale, with a standard error and a q-value.
+
+The phrase "than the rest of the library does" is the whole design. A
+treatment that halves everyone's growth is not a result about any strain; it
+is a result about the treatment. Centring every well on its own plate's
+library median removes it, and leaves the strain-by-treatment interaction,
+which is what a chemogenomic screen is for.
+
+## Step 1: one number per well, then one per strain and plate
+
+```{r pipeline}
+ds <- chime_simulate(n_screens = 3, seed = 21)
+ep <- chime_endpoints(ds)
+nrow(ep)
+```
+
+Each well becomes `Growth_AUC`, the area under its growth curve. A per-plate
+generalized log (`vst = "glog"`) then puts it on a log2-like scale. For
+ordinary wells it is close to log2. Near zero it flattens out, where log2 would
+turn small differences between empty-looking wells into large ones. The price
+is that effects on strains that hardly grow come out smaller than on a plain
+log2 scale, which `vst = "log2"` gives.
+
+Then each well is centred on the median of its plate's library wells, and the
+wells of one strain on one plate are collapsed to their median. The library
+median is used rather than the wild-type control wells because there are
+hundreds of library wells and only a handful of controls, so the median is
+the steadier reference, and it is measured in the same conditions as the
+strain it is being compared to.
+
+## Step 2: the spatial safeguard
+
+Plates dry from the edge inwards. A gradient across a plate makes every
+strain near that edge look sensitive, and nothing in a model of strains can
+tell the difference, because the strains near that edge really did grow less.
+
+So CHIME looks before it fits. Each treated plate is compared with the
+untreated plates of its batch, position by position; strain effects cancel,
+and what is left is a field over the plate. If the mean of that field by
+distance from the edge varies more than permuting the values across the same
+positions would produce, the plate is flagged.
+
+```{r spatial}
+dirty <- chime_simulate(n_screens = 3, seed = 6,
+                        artifacts = chime_artifacts(edge = 0.15, evaporation_plates = 1))
+res <- chime_score(dirty)
+res$spatial[c("Plate", "Edge_Amplitude", "Edge_P", "Flag")]
+```
+
+The simulation knows which plate dried out:
+
+```{r spatial-truth}
+plates <- chime_truth(dirty, "plates")
+plates$Plate_ID[plates$Evaporation]
+```
+
+It is the *untreated* plate of that batch, and the treated plate is the one
+flagged. That is not a mistake. The flag is about the treated-minus-untreated
+difference, which is what gets scored, and a dry edge on either plate distorts
+it. The diagnostic cannot say which of the two is at fault, and the correction
+does not need to know.
+
+A flagged plate is detrended with a thin-plate-spline surface
+(`spatial_surface = "tps"`, via **mgcv**) in row, column and distance from the
+edge, fitted robustly so that real hits do not bend it. Three things keep that
+correction from manufacturing results:
+
+* the surface is fitted on the **difference** against control plates, so it
+  cannot absorb a treatment effect that is the same everywhere;
+* the degrees of freedom the surface used are charged to the fit's residual
+  degrees of freedom. When technical replicate plates are averaged (step 3),
+  the charge is averaged with the same weights;
+* a treatment with a flagged plate is held to a raised null floor: on a plate
+  we have just admitted is distorted, a small effect is not enough.
+
+```{r floor}
+chime_preset("benchmark")$flagged_treat_lfc
+```
+
+## Step 3: plate weights and technical replicates
+
+Some plates are noisier than others. Weighting them down can help; weighting a
+clean plate down for no reason adds jitter to every score on it. CHIME fits
+once without weights, computes each plate's residual MAD, and gives a lower
+weight only to plates above `gate_mad_ratio` times the median. The others keep
+weight 1.
+
+```{r weights}
+chime_preset("benchmark")[c("weight_mode", "gate_mad_ratio")]
+chime_score(ds)$plate_weights
+```
+
+If a screen has technical replicate plates, they are averaged with these
+weights into one column per batch and treatment (`error_stratum = "screen"`,
+`collapse = "weighted"`). Two plates of one batch share that batch's
+conditions, so counting them as independent would overstate the evidence.
+After averaging, the residual degrees of freedom count screens.
+
+Plate weighting moves hit counts, so it is a setting rather than something
+that happens quietly, and `chime_preset("none")` turns it off to show what it
+was doing.
+
+## Step 4: the model, the moderation and the shrinkage
+
+For each treatment, each strain gets a linear model of its centred values on
+treated-versus-untreated, blocked on batch. A chemogenomic screen has three
+or four plates per arm, so the variance estimate of a single strain is poor:
+one unlucky well makes a strain look either significant or silent. limma's
+empirical Bayes moderates each strain's residual variance towards a value
+common to the library, and adds the information gained as prior degrees of
+freedom.
+
+```{r fit}
+res <- chime_score(ds)
+head(res$scores[c("Gene", "Score", "SE", "CI_Low", "CI_High", "t", "Q_Value",
+                  "DF_Residual", "DF_Total")], 3)
+```
+
+`Score` is the estimated effect. Its standard error, test, q-value and interval
+all use the moderated variance and `DF_Total`, the residual plus the prior
+degrees of freedom. They describe one estimate, so the 95% interval of a hit
+never contains 0. q-values are Benjamini-Hochberg within each medium and
+treatment, because that is the family a hit list is read from.
+
+A second step works on the effects themselves. The largest effects in a screen
+are partly luck. If true effects are assumed to be normal around 0 with a
+variance estimated from the library, the posterior mean pulls each effect
+towards 0, and noisy ones further:
+
+```{r shrink}
+head(res$scores[c("Gene", "Score", "Score_Shrunk", "Shrink_Factor")], 3)
+```
+
+`Score_Shrunk` is a point estimate for ranking and plotting. It has no test of
+its own, and hits are never called on it.
+
+## What it buys, and what it does not
+
+The script `scripts/benchmark_simulation.R` in the installed package simulates
+20 screens (three batches, one plate per arm) for each of three scenarios. It
+scores them with CHIME, with CHIME without its safeguards
+(`preset = "none"`), and with `chime_score_quick()`, a moderated t-test per
+strain. All three call a hit by the same rule, q < 0.05 with no minimum effect.
+Plate z-scores have no q-value and cannot be compared on that rule. The results
+are stored, because the run takes minutes:
+
+```{r benchmark}
+bench <- read.csv(system.file("scripts", "benchmark_simulation.csv", package = "CGExplorer"))
+pct <- function(x) sprintf("%.0f%% (%.0f)", 100 * mean(x), 100 * sd(x) / sqrt(length(x)))
+summary_table <- aggregate(cbind(Power, FDP) ~ Method + Scenario, bench, pct)
+knitr::kable(summary_table, col.names = c("Method", "Scenario", "True hits found", "False among hits"),
+             caption = "Mean over 20 simulated screens, with its standard error, in percent.")
+```
+
+The methods saw the same screens, so the paired difference is the sharper
+comparison. This is CHIME minus the moderated t-test:
+
+```{r benchmark-paired}
+wide <- reshape(bench[c("Scenario", "Seed", "Method", "Power", "FDP")],
+                idvar = c("Scenario", "Seed"), timevar = "Method", direction = "wide")
+paired <- function(d) {
+  x <- d$Power.CHIME - d$Power.moderated_t
+  y <- d$FDP.CHIME - d$FDP.moderated_t
+  se <- function(v) sd(v) / sqrt(length(v))
+  round(c(power = mean(x), power_se = se(x), false = mean(y), false_se = se(y)), 3)
+}
+t(sapply(split(wide, wide$Scenario), paired))
+```
+
+Read plainly:
+
+* **With an edge artifact, CHIME keeps false discoveries near the nominal 5%
+  where the other two do not.** That is its main advantage, and it comes from
+  the spatial safeguard: CHIME without it does no better than the t-test.
+* **On clean screens and with one noisy plate, CHIME does not beat a moderated
+  t-test.** It finds slightly fewer true hits. If you know your plates are
+  clean, `chime_score_quick()` or limma is enough.
+* **Plate weighting made no difference in the noisy-plate scenario.** With one
+  plate per arm and three batches, a noisy plate's residuals are shared out
+  among the plates it is compared with, and it seldom stands out enough to be
+  weighted down. The weights act when there are technical replicates, as in
+  *When the safeguards act* in `vignette("CGExplorer")`.
+
+## Limitations
+
+* **The evidence here is simulated**, with this package's own generator.
+  `chime_simulate()` draws the kinds of artifact that CHIME was built to
+  handle, so the comparison shows that the parts work as intended. It does not
+  show how often real plates look like that.
+* **Three batches leave little to estimate variance from.** The default design,
+  three batches with one plate per arm, has 2 residual degrees of freedom per
+  strain. Technical replicate plates do not add any. The test then leans on the
+  prior, that is, on strains having similar variances. Treat hits from such a
+  screen as candidates for follow-up.
+* **The low-df note has a narrow trigger.** `chime_score()` adds a note when
+  the residual degrees of freedom fall below 2. A design with 2 gets no note,
+  though the caution above applies to it as well.
+* **It does not test for a spatial pattern other than at the edge.** A smooth
+  gradient along a plate's diagonal can pass the diagnostic.
+* **It cannot see what the instrument could not measure.** A strain reading
+  near the top of the detector's range cannot show that a treatment helped
+  it. `chime_detector_qc()` reports that; the scoring cannot.
+* **It assumes the library is mostly unaffected.** Centring on the library
+  median is a statement that most strains are not hits. In a screen where a
+  treatment moves most of the library, that assumption fails, and the scores
+  measure departures from a shifted centre.
+* **It does not know what a hit means.** A q-value below 0.05 says a strain
+  behaved differently from the library, not that the difference matters.
+
+## Settings, and why they are settings
+
+```{r presets}
+str(chime_preset("benchmark"))
+```
+
+The default settings are those of the reference implementation that the
+package's tests compare it with. To try another configuration, name the
+setting:
+
+```{r override}
+res_strict <- chime_score(ds, treat_lfc = 0.5)
+sum(res_strict$scores$Hit)
+```
+
+Every run records the settings it used, and `chime_compare_results()` shows
+what moved between two of them.
+
+## Session information
+
+```{r session-info}
+sessionInfo()
+```

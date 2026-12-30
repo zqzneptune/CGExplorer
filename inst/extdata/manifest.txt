@@ -1,0 +1,7 @@
+Plate_ID	Batch_ID	Start_Date	Media	Drug	Bio_Rep	Tech_Rep	Growth_File	Growth_Slot	Stain_File	Stain_Slot
+Ctrl_1	Rep1	2026-01-05	MediumA	Untreated	1	1	reads_rep1.txt	S1L1	reads_rep1.txt	S1L1
+DrugA_1	Rep1	2026-01-05	MediumA	DrugA	1	1	reads_rep1.txt	S1L2	reads_rep1.txt	S1L2
+Ctrl_2	Rep2	2026-01-12	MediumA	Untreated	2	1	reads_rep2.txt	S1L1	reads_rep2.txt	S1L1
+DrugA_2	Rep2	2026-01-12	MediumA	DrugA	2	1	reads_rep2.txt	S1L2	reads_rep2.txt	S1L2
+Ctrl_3	Rep3	2026-01-19	MediumA	Untreated	3	1	reads_rep3.txt	S1L1	reads_rep3.txt	S1L1
+DrugA_3	Rep3	2026-01-19	MediumA	DrugA	3	1	reads_rep3.txt	S1L2	reads_rep3.txt	S1L2

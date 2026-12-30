@@ -1,0 +1,92 @@
+Package: CGExplorer
+Type: Package
+Title: Chemogenomic Screening Analysis, Quality Control and Scoring
+Version: 0.5.0.9000
+Authors@R: person("Qingzhou Zhang", role = c("aut", "cre"), email = "zqzneptune@hotmail.com")
+Description: Analysis of chemogenomic plate-reader screens:
+    libraries of strains grown in multi-well plates, with and without
+    treatments, read over time and optionally stained for biofilm. Reads the
+    instrument's exports, corrects blanks, reduces each well to its growth
+    endpoints, flags wells and plates that cannot be believed, and scores
+    strain-by-treatment interactions with CHIME, Chemogenomic Hierarchical
+    Interaction Modeling with Empirical Bayes: a linear model per strain, with
+    variances and effects moderated across the library, weighting for noisy
+    plates and a safeguard against spatial artifacts. Simpler plate z-score
+    and moderated t-test methods are provided for comparison. Well endpoints
+    and strain profiles convert to and from SummarizedExperiment objects,
+    screens can be simulated with a known ground truth, and a Shiny
+    application is included.
+biocViews: Software, StatisticalMethod, Bayesian, QualityControl, MicrotitrePlateAssay, Visualization, ShinyApps
+License: MIT + file LICENSE
+Depends: R (>= 4.1.0)
+Imports:
+    methods,
+    shiny (>= 1.8.0),
+    bslib (>= 0.6.0),
+    dplyr,
+    tidyr,
+    readxl,
+    plotly,
+    DT,
+    ggplot2,
+    grDevices,
+    RColorBrewer,
+    tools,
+    uuid,
+    limma,
+    S4Vectors,
+    SummarizedExperiment,
+    MASS,
+    stats,
+    utils,
+    mgcv,
+    withr
+VignetteBuilder: knitr
+Suggests:
+    BiocStyle,
+    knitr,
+    rmarkdown,
+    ggrepel,
+    testthat (>= 3.0.0)
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+LazyData: false
+Config/testthat/edition: 3
+URL: https://github.com/zqzneptune/CGExplorer, https://zqzneptune.github.io/CGExplorer/
+BugReports: https://github.com/zqzneptune/CGExplorer/issues
+Config/roxygen2/version: 8.1.2
+Collate: 
+    'CGExplorer-package.R'
+    'app_server.R'
+    'app_ui.R'
+    'chime_dataset.R'
+    'chime_decouple.R'
+    'chime_endpoints.R'
+    'chime_engine.R'
+    'chime_fit.R'
+    'chime_ingest.R'
+    'chime_io.R'
+    'chime_plots_explore.R'
+    'chime_preset.R'
+    'chime_qc.R'
+    'chime_runs.R'
+    'chime_score.R'
+    'chime_score_quick.R'
+    'chime_se.R'
+    'chime_seed.R'
+    'chime_simulate.R'
+    'chime_spatial.R'
+    'storage_classes.R'
+    'chime_warehouse.R'
+    'chime_wells.R'
+    'globals.R'
+    'mod_catalogue.R'
+    'mod_dataset.R'
+    'mod_plate_qc.R'
+    'mod_scoring.R'
+    'plotting.R'
+    'plotting_pdf.R'
+    'processing.R'
+    'run_app.R'
+    'settings.R'
+    'staining_detect.R'
