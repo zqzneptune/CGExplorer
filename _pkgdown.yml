@@ -104,8 +104,9 @@ reference:
   - CGExplorer-package
 
 articles:
-- title: Articles
+- title: One-stop learning guide
   navbar: ~
   contents:
   - CGExplorer
   - chime-method
+  - articles/visualization-gallery

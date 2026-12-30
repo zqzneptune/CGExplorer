@@ -1,0 +1,255 @@
+---
+title: "Visualization gallery and multi-drug walkthrough"
+output: rmarkdown::html_vignette
+---
+
+```{r options, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.width = 7.4,
+  fig.height = 4.6,
+  dpi = 120,
+  warning = FALSE,
+  message = FALSE
+)
+```
+
+This article demonstrates every plotting, export, and interoperability function
+in **CGExplorer** using a single rich, completely synthetic screen. Every
+strain name (`g001`, `g002`, ...), medium (`MediumA`, `MediumB`), and
+treatment (`DrugA` to `DrugD`) is invented.
+
+```{r setup}
+library(CGExplorer)
+library(ggplot2)
+```
+
+## 1. Simulate a rich multi-drug screen
+
+We generate 384-well plates across three biological screens and four treatments plus an untreated control, with realistic physical artifacts
+(edge evaporation, one noisy plate, blank contamination, and occasional
+outliers) and biofilm staining.
+
+```{r simulate}
+ds <- chime_simulate(
+  n_strains = 340,
+  n_screens = 3,
+  treatments = c("DrugA", "DrugB", "DrugC", "DrugD"),
+  media = "MediumA",
+  format = 384,
+  hit_fraction = 0.08,
+  biofilm_hit_fraction = 0.06,
+  biofilm_growth_slope = 0.45,
+  stain = TRUE,
+  n_reads = 20,
+  artifacts = chime_artifacts(
+    edge = 0.28,
+    evaporation_plates = 2,
+    noise_plates = 1,
+    blank_contamination = 0.05,
+    outlier_fraction = 0.004
+  ),
+  seed = 42,
+  name = "gallery_demo"
+)
+
+ds
+```
+
+## 2. Quality control overview
+
+We flag individual wells and judge plates without deleting any raw readings.
+
+```{r qc}
+ds <- chime_apply_flags(ds)
+ds <- chime_apply_plate_qc(ds)
+ep <- chime_endpoints(ds)
+
+# Summary of plate QC and detector dynamic-range checks
+head(ds$plate_qc[, intersect(c("Plate_ID", "Media", "Drug", "QC_Pass", "QC_Status", "QC_Reason"), names(ds$plate_qc)), drop = FALSE], 8)
+det <- chime_detector_qc(ep, value_col = "Growth_Max_OD_Raw", untreated = "Untreated")
+head(det, 6)
+```
+
+## 3. Plate-level visual inspection
+
+### 3.1 Plate maps with `plot_chime_plate_map()`
+
+`plot_chime_plate_map()` returns a `ggplot` object for any endpoint, making
+evaporation rings, dead rows, or biofilm patterns immediately visible.
+
+```{r plate-map-growth, fig.height = 4.9}
+p_map <- ds$plates$Plate_ID[2]
+plot_chime_plate_map(ds, p_map, value = "Growth_AUC")
+```
+
+```{r plate-map-biofilm, fig.height = 4.9}
+plot_chime_plate_map(ds, p_map, value = "Biofilm_Stain_OD")
+```
+
+### 3.2 Interactive plate layout with `plot_plate_qc_layout()`
+
+For table-level workflows or interactive exploration in HTML reports and Shiny,
+`plot_plate_qc_layout()` draws an interactive Plotly heatmap with the `plasma`
+default palette (all palettes including `magma`, `inferno`, and `cividis` are
+supported).
+
+```{r qc-layout, fig.height = 4.8}
+ep_one <- ep[ep$Plate_ID == p_map, ]
+plot_plate_qc_layout(ep_one, metric = "Growth_AUC", colorscale = "plasma")
+```
+
+## 4. Growth curve diagnostics
+
+### 4.1 Whole-plate and hit-focused curves with `plot_chime_growth_curves()`
+
+```{r curves-all}
+p_pair <- ds$plates$Plate_ID[c(1, 2)]
+plot_chime_growth_curves(ds, p_pair)
+```
+
+```{r curves-subset}
+top_genes <- c("WT", "g001", "g002", "g003")
+plot_chime_growth_curves(ds, p_pair, genes = top_genes)
+```
+
+### 4.2 Replicate and multi-strain comparisons (table-level helpers)
+
+When you already hold a kinetic data frame (for example from custom
+preprocessing), `plot_replicate_growth_curves()` and
+`plot_multi_strain_growth_curves()` produce interactive Plotly views.
+
+```{r legacy-curves}
+kdf <- chime_kinetic_df(ds)
+kdf_sub <- kdf[kdf$Plate_ID == p_map, ]
+names(kdf_sub)[names(kdf_sub) == "Col"] <- "Column"
+if (!"Time_Hours" %in% names(kdf_sub) && "Time_Hr" %in% names(kdf_sub)) kdf_sub$Time_Hours <- kdf_sub$Time_Hr
+kdf_sub$Column <- sprintf("%02d", as.integer(kdf_sub$Column))
+kdf_sub$OD_Raw <- kdf_sub$OD
+kdf_sub$OD_Corrected <- kdf_sub$OD
+kdf_sub$Rep_Suffix <- paste0("Rep_", sprintf("%02d", kdf_sub$Bio_Rep))
+
+plot_multi_strain_growth_curves(
+  kdf_sub,
+  selected_genes = c("WT", "g001", "g002", "g003")
+)
+```
+
+```{r replicate-curves}
+rep_sub <- kdf[kdf$Gene == "g001" & kdf$Media == "MediumA" & kdf$Drug == "DrugA", ]
+names(rep_sub)[names(rep_sub) == "Col"] <- "Column"
+if (!"Time_Hours" %in% names(rep_sub) && "Time_Hr" %in% names(rep_sub)) rep_sub$Time_Hours <- rep_sub$Time_Hr
+rep_sub$Column <- sprintf("%02d", as.integer(rep_sub$Column))
+rep_sub$OD_Raw <- rep_sub$OD
+rep_sub$Rep_Suffix <- paste0("Rep_", sprintf("%02d", rep_sub$Bio_Rep))
+
+plot_replicate_growth_curves(rep_sub, stain_hr = max(rep_sub$Time_Hours, na.rm = TRUE))
+```
+
+## 5. CHIME scoring and safeguards
+
+We score the screen with default CHIME settings and inspect both plate weights
+and spatial detrending diagnostics.
+
+```{r score}
+res <- chime_score(ds)
+res$notes
+head(res$plate_weights[order(res$plate_weights$Plate_Weight), ], 8)
+if (nrow(res$spatial)) {
+  res$spatial[, intersect(c("Plate", "Media", "Edge_Amplitude", "Edge_P", "Flag"),
+                          names(res$spatial)), drop = FALSE]
+}
+```
+
+## 6. Result visualizations
+
+### 6.1 Volcano plot across conditions with `plot_chime_volcano()`
+
+```{r volcano-one}
+plot_chime_volcano(res, media = "MediumA", drug = "DrugA", label_top = 8)
+```
+
+```{r volcano-all, fig.height = 6.2}
+plot_chime_volcano(res, label_top = 4)
+```
+
+### 6.2 Cross-condition strain profile with `plot_chime_profile()`
+
+```{r profile}
+hits <- chime_hits(res)
+example_gene <- hits$Gene[1]
+plot_chime_profile(res, example_gene)
+```
+
+## 7. Biofilm-growth decoupling
+
+Raw biofilm staining often rises simply because a strain grew better.
+`chime_decouple_biofilm()` fits a robust within-plate regression (Tukey
+bisquare by default) to separate intrinsic biofilm effects from growth.
+
+```{r biofilm}
+ep_dec <- chime_decouple_biofilm(ep)
+ep_plot <- ep_dec[ep_dec$Plate_ID == p_map & ep_dec$Type == "Mutant" &
+                    is.finite(ep_dec$Growth_AUC) &
+                    is.finite(ep_dec$Biofilm_Stain_OD), ]
+
+ggplot(ep_plot, aes(x = Growth_AUC, y = Biofilm_Stain_OD)) +
+  geom_point(alpha = 0.6, color = "#2B5C8F") +
+  geom_smooth(method = "lm", se = FALSE, color = "#C44E52", linewidth = 0.8) +
+  labs(
+    title = paste("Raw biofilm stain vs. growth on", p_map),
+    x = "Growth AUC",
+    y = "Biofilm stain OD"
+  ) +
+  chime_theme()
+
+bio_res <- chime_score(ds, endpoint = "Biofilm_Growth_Adjusted")
+plot_chime_volcano(bio_res, media = "MediumA", drug = "DrugA", label_top = 6)
+```
+
+## 8. Bioconductor interoperability (`SummarizedExperiment`)
+
+CGExplorer keeps raw three-way kinetics (`well x plate x time`) inside
+`chime_dataset`, while exporting and importing well endpoints and strain-level
+profiles as standard `SummarizedExperiment` objects.
+
+```{r se-interop}
+se_ep <- chime_to_se(ds)
+se_ep
+
+se_prof <- chime_profiles_se(res)
+se_prof
+
+ds_roundtrip <- chime_from_se(se_ep)
+dim(ds_roundtrip$plates)
+```
+
+## 9. Batch PDF export and interactive Shiny app
+
+Generate a multi-page PDF of growth curves for lab review:
+
+```{r pdf-export}
+pdf_file <- tempfile(fileext = ".pdf")
+pages <- export_batch_growth_curves_pdf(
+  ds,
+  file = pdf_file,
+  selection = chime_select(ds, media = "MediumA", drugs = c("Untreated", "DrugA")),
+  strains = c("WT", "g001", "g002", "g003")
+)
+pages
+unlink(pdf_file)
+```
+
+For point-and-click exploration of uploaded Tecan files, launch the bundled
+Shiny application:
+
+```{r shiny-app, eval = FALSE}
+run_cgexplorer_app()
+```
+
+## 10. Session information
+
+```{r session-info}
+sessionInfo()
+```
