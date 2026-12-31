@@ -12,6 +12,18 @@
 * A seed gives the same data whatever random number generator the session
   uses, and `chime_spatial_diagnostic()` no longer evaluates its `data`
   argument under its own seed.
+* `chime_spatial_diagnostic()` compares a treated plate only with control
+  plates that carry the same strain layout, and pairs wells on position and
+  strain. In a library that spans several plates, wells holding different
+  strains were pooled before, and clean plates could be flagged. The new
+  argument `library_plate_col` names the library plate; without it, layouts
+  are told apart by their strains. A plate that no control plate fits now gives
+  a warning.
+* `chime_spatial_diagnostic()` gives each plate its own permutation stream,
+  derived from `seed` and the plate's identifiers. Results no longer depend on
+  the order of the rows. P-values move slightly for the same `seed`.
+* `withr` 3.0.3 or later is required: `local_seed()` in 3.0.2 does not restore
+  the caller's random stream.
 
 ## Working with other Bioconductor packages
 

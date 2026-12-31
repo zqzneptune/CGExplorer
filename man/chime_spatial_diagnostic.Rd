@@ -21,7 +21,8 @@ chime_spatial_diagnostic(
   n_perm = 999,
   alpha = 0.01,
   min_amplitude = 0.15,
-  seed = 20261202
+  seed = 20261202,
+  library_plate_col = NULL
 )
 }
 \arguments{
@@ -56,12 +57,21 @@ the values are already on the log scale.}
 \item{min_amplitude}{Smallest edge amplitude, in log2 units, worth
 flagging: a pattern can be real and still be too small to matter.}
 
-\item{seed}{Seed for the permutations, so the diagnostic is reproducible.}
+\item{seed}{Seed for the permutations, so the diagnostic is reproducible.
+Each plate gets its own random stream, derived from \code{seed} and the plate's
+identifiers, so its result does not depend on the order of the rows or on
+the other plates in the table. \code{NULL} uses the session's stream.}
+
+\item{library_plate_col}{Column naming the library plate of each well, for
+libraries that span several plates. Controls are then taken from the same
+library plate only. With \code{NULL}, the default, library plates are told
+apart by their strain layout.}
 }
 \value{
 A data frame with one row per diagnosed plate: the amplitudes and
 their p-values, the row and column trends, \code{Contrast} (whether a matched
-control was found), \code{Flag} and \code{Warn}. A plate with fewer than 24 usable
+control was found), \code{Gene_Match_Rate} (the share of positions with the same
+strain on the control), \code{Flag} and \code{Warn}. A plate with fewer than 24 usable
 wells is not diagnosed and does not appear.
 }
 \description{
@@ -77,6 +87,14 @@ mean of the field by distance from the edge, by row, and by column. Each
 summary's amplitude is compared with a null built by permuting the values
 across the plate's own positions, which keeps the plate's spread and asks
 only whether position matters.
+
+A batch may hold several library plates, with different strains at the same
+positions. A treated plate is compared only with control plates that carry
+its own layout: the strains must agree on at least 80\% of the shared
+positions, and a well whose strain differs is left out. If control plates
+exist but none fits, a warning names the plate. Its own values are then
+tested (\code{Contrast} is \code{"within_plate"}), and those still contain the strain
+effects.
 
 A flag belongs to the \strong{comparison} and not to one plate. If the untreated
 plate dried out and the treated plate did not, their difference still has an

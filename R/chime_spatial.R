@@ -45,6 +45,54 @@
     Col_Range = .chime_range(stats_list$col))
 }
 
+# A permutation seed of the plate's own: `seed` folded with a polynomial hash of
+# the plate's identifiers. Every product stays below 2^53, so the arithmetic is
+# exact and the seed is the same on every platform.
+.chime_plate_seed <- function(seed, id) {
+  modulus <- 2147483647
+  h <- abs(trunc(seed)) %% modulus
+  for (code in utf8ToInt(enc2utf8(id))) h <- (h * 65599 + code) %% modulus
+  as.integer(h)
+}
+
+# Amplitudes of `n_perm` random rearrangements of the field, one row each.
+.chime_permuted_amplitudes <- function(field, row_index, col_index, n_rows, n_cols,
+                                       n_perm, seed = NULL) {
+  if (!is.null(seed)) .chime_local_seed(seed)
+  n <- length(field)
+  t(vapply(seq_len(n_perm), function(k) {
+    .chime_amplitude(.chime_spatial_stats(field[sample.int(n)], row_index, col_index, n_rows, n_cols))
+  }, numeric(3)))
+}
+
+# Treated minus control, well by well, or no field if no control plate fits.
+#
+# A block can hold several library plates, whose wells carry different strains
+# at the same positions. Only control plates with the treated plate's layout
+# are used: at least 80% of the shared positions must hold the same strain.
+# Wells are then paired on position and strain, so two strains never meet.
+.chime_matched_field <- function(treated, control) {
+  unmatched <- function(rate) list(field = NULL, rate = rate)
+  control <- control[control$.position %in% treated$.position, , drop = FALSE]
+  if (nrow(control) == 0) return(unmatched(NA_real_))
+  agreement <- tapply(control$.well %in% treated$.well, control$.plate, mean)
+  same_layout <- names(agreement)[agreement >= 0.8]
+  if (length(same_layout) == 0) return(unmatched(max(agreement)))
+  control <- control[control$.plate %in% same_layout, , drop = FALSE]
+
+  covered <- unique(treated$.well[treated$.position %in% control$.position])
+  if (length(covered) < 0.8 * nrow(treated)) return(unmatched(NA_real_))
+  rate <- mean(covered %in% control$.well)
+  if (rate < 0.8) return(unmatched(rate))
+
+  wells <- covered[covered %in% control$.well]
+  at <- match(wells, treated$.well)
+  treated_value <- tapply(treated$.value, treated$.well, stats::median)
+  control_value <- tapply(control$.value, control$.well, stats::median)
+  list(field = as.vector(treated_value[wells] - control_value[wells]),
+       rows = treated$.row_index[at], cols = treated$.col_index[at], rate = rate)
+}
+
 #' Spatial artifact diagnostic
 #'
 #' Tests each treated plate for a spatial pattern that no model of strain
@@ -58,6 +106,14 @@
 #' summary's amplitude is compared with a null built by permuting the values
 #' across the plate's own positions, which keeps the plate's spread and asks
 #' only whether position matters.
+#'
+#' A batch may hold several library plates, with different strains at the same
+#' positions. A treated plate is compared only with control plates that carry
+#' its own layout: the strains must agree on at least 80% of the shared
+#' positions, and a well whose strain differs is left out. If control plates
+#' exist but none fits, a warning names the plate. Its own values are then
+#' tested (`Contrast` is `"within_plate"`), and those still contain the strain
+#' effects.
 #'
 #' A flag belongs to the **comparison** and not to one plate. If the untreated
 #' plate dried out and the treated plate did not, their difference still has an
@@ -88,9 +144,17 @@
 #' @param min_amplitude Smallest edge amplitude, in log2 units, worth
 #'   flagging: a pattern can be real and still be too small to matter.
 #' @param seed Seed for the permutations, so the diagnostic is reproducible.
+#'   Each plate gets its own random stream, derived from `seed` and the plate's
+#'   identifiers, so its result does not depend on the order of the rows or on
+#'   the other plates in the table. `NULL` uses the session's stream.
+#' @param library_plate_col Column naming the library plate of each well, for
+#'   libraries that span several plates. Controls are then taken from the same
+#'   library plate only. With `NULL`, the default, library plates are told
+#'   apart by their strain layout.
 #' @return A data frame with one row per diagnosed plate: the amplitudes and
 #'   their p-values, the row and column trends, `Contrast` (whether a matched
-#'   control was found), `Flag` and `Warn`. A plate with fewer than 24 usable
+#'   control was found), `Gene_Match_Rate` (the share of positions with the same
+#'   strain on the control), `Flag` and `Warn`. A plate with fewer than 24 usable
 #'   wells is not diagnosed and does not appear.
 #' @seealso [chime_score()], which runs this before fitting and detrends the
 #'   plates it flags.
@@ -115,11 +179,7 @@ chime_spatial_diagnostic <- function(data, value_col = "Value", row_col = "Row",
                                      control_label = chime_options()$control_label,
                                      log_transform = TRUE, eps = 1e-4, n_perm = 999,
                                      alpha = 0.01, min_amplitude = 0.15,
-                                     seed = 20261202) {
-  # Evaluate the argument before the seed is set: a call that draws random
-  # numbers to build `data` must draw them from the caller's stream.
-  force(data)
-  if (!is.null(seed) && is.finite(seed)) .chime_local_seed(seed)
+                                     seed = 20261202, library_plate_col = NULL) {
   data <- as.data.frame(data, stringsAsFactors = FALSE)
   # chime_endpoints() names the column "Col" and the plate "Plate_ID"; accept
   # its table as it comes.
@@ -128,7 +188,7 @@ chime_spatial_diagnostic <- function(data, value_col = "Value", row_col = "Row",
   if (!is.null(batch_col) && !batch_col %in% names(data) && "Batch_ID" %in% names(data)) {
     batch_col <- "Batch_ID"
   }
-  required <- c(value_col, row_col, col_col, plate_col, drug_col, gene_col)
+  required <- c(value_col, row_col, col_col, plate_col, drug_col, gene_col, library_plate_col)
   missing <- setdiff(required, colnames(data))
   if (length(missing) > 0) {
     stop("Missing required column(s): ", paste(missing, collapse = ", "), call. = FALSE)
@@ -138,6 +198,9 @@ chime_spatial_diagnostic <- function(data, value_col = "Value", row_col = "Row",
   data$.col_index <- .chime_coord_index(data[[col_col]])
   data$.value_raw <- as.numeric(data[[value_col]])
   data$.value <- if (log_transform) log2(pmax(data$.value_raw, eps)) else data$.value_raw
+  data$.plate <- as.character(data[[plate_col]])
+  data$.position <- paste(data$.row_index, data$.col_index)
+  data$.well <- paste(data$.position, data[[gene_col]])
 
   blocking <- intersect(c(batch_col, replicate_col), colnames(data))
   grouping <- unique(c(group_cols, blocking))
@@ -148,6 +211,7 @@ chime_spatial_diagnostic <- function(data, value_col = "Value", row_col = "Row",
 
   group_key <- do.call(paste, c(data[grouping], sep = "\r"))
   results <- list()
+  unfit <- character(0)
 
   for (g in unique(group_key)) {
     block <- data[group_key == g, , drop = FALSE]
@@ -157,46 +221,16 @@ chime_spatial_diagnostic <- function(data, value_col = "Value", row_col = "Row",
     for (plate in treated_plates) {
       treated <- block[block[[plate_col]] == plate, , drop = FALSE]
       condition <- unique(treated[[drug_col]])[1]
-      matched <- control_rows
-      gene_match_rate <- NA_real_
-
-      if (nrow(matched) > 0 && nrow(treated) > 0) {
-        # Match by well position, which is what a spatial artifact follows.
-        # The strain at each position is checked as well: the same position
-        # should hold the same strain on the control plate.
-        treated_agg <- stats::aggregate(treated$.value,
-          by = list(.row_index = treated$.row_index, .col_index = treated$.col_index),
-          FUN = stats::median)
-        control_agg <- stats::aggregate(matched$.value,
-          by = list(.row_index = matched$.row_index, .col_index = matched$.col_index),
-          FUN = stats::median)
-        names(treated_agg)[3] <- ".treated"
-        names(control_agg)[3] <- ".control"
-        treated_gene <- treated[!duplicated(treated[c(".row_index", ".col_index")]),
-                                c(".row_index", ".col_index", gene_col)]
-        control_gene <- matched[!duplicated(matched[c(".row_index", ".col_index")]),
-                                c(".row_index", ".col_index", gene_col)]
-        names(treated_gene)[3] <- ".gene_keep.treated"
-        names(control_gene)[3] <- ".gene_keep.control"
-        treated_agg <- merge(treated_agg, treated_gene, by = c(".row_index", ".col_index"))
-        control_agg <- merge(control_agg, control_gene, by = c(".row_index", ".col_index"))
-        paired <- merge(treated_agg,
-                        control_agg[, c(".row_index", ".col_index", ".control", ".gene_keep.control")],
-                        by = c(".row_index", ".col_index"))
-        if (nrow(paired) >= 0.8 * nrow(treated)) {
-          gene_match_rate <- mean(paired$.gene_keep.treated == paired$.gene_keep.control)
-        }
-        if (nrow(paired) >= 0.8 * nrow(treated) && !is.na(gene_match_rate) && gene_match_rate >= 0.8) {
-          field <- paired$.treated - paired$.control
-          rows <- paired$.row_index
-          cols <- paired$.col_index
-          contrast <- "matched_control"
-        } else {
-          field <- treated$.value - stats::median(treated$.value, na.rm = TRUE)
-          rows <- treated$.row_index
-          cols <- treated$.col_index
-          contrast <- "within_plate"
-        }
+      control <- control_rows
+      if (!is.null(library_plate_col)) {
+        control <- control[control[[library_plate_col]] %in% treated[[library_plate_col]], , drop = FALSE]
+      }
+      fit <- .chime_matched_field(treated, control)
+      if (!is.null(fit$field)) {
+        field <- fit$field
+        rows <- fit$rows
+        cols <- fit$cols
+        contrast <- "matched_control"
       } else {
         field <- treated$.value - stats::median(treated$.value, na.rm = TRUE)
         rows <- treated$.row_index
@@ -208,6 +242,11 @@ chime_spatial_diagnostic <- function(data, value_col = "Value", row_col = "Row",
       field <- field[keep]; rows <- rows[keep]; cols <- cols[keep]
       n <- length(field)
       if (n < 24) next
+      if (contrast == "within_plate" && nrow(control_rows) > 0) unfit <- c(unfit, as.character(plate))
+      # One fixed order, whatever the order of the input rows: a permutation
+      # moves values by their place in the vector.
+      sorted <- order(rows, cols, field)
+      field <- field[sorted]; rows <- rows[sorted]; cols <- cols[sorted]
 
       n_rows <- length(unique(rows))
       n_cols <- length(unique(cols))
@@ -215,9 +254,8 @@ chime_spatial_diagnostic <- function(data, value_col = "Value", row_col = "Row",
       col_index <- match(cols, sort(unique(cols)))
 
       observed <- .chime_amplitude(.chime_spatial_stats(field, row_index, col_index, n_rows, n_cols))
-      permuted <- t(vapply(seq_len(n_perm), function(k) {
-        .chime_amplitude(.chime_spatial_stats(field[sample.int(n)], row_index, col_index, n_rows, n_cols))
-      }, numeric(3)))
+      plate_seed <- if (!is.null(seed) && is.finite(seed)) .chime_plate_seed(seed, paste(g, plate, sep = "\r"))
+      permuted <- .chime_permuted_amplitudes(field, row_index, col_index, n_rows, n_cols, n_perm, plate_seed)
       p_values <- (1 + colSums(permuted >= matrix(observed, n_perm, 3, byrow = TRUE))) / (1 + n_perm)
 
       row_means <- .chime_group_means(field, factor(row_index, levels = seq_len(n_rows)))
@@ -231,7 +269,7 @@ chime_spatial_diagnostic <- function(data, value_col = "Value", row_col = "Row",
       results[[length(results) + 1]] <- data.frame(
         treated[1, grouping, drop = FALSE],
         Plate = plate, Condition = condition, Contrast = contrast,
-        Gene_Match_Rate = gene_match_rate, N_Wells = n,
+        Gene_Match_Rate = fit$rate, N_Wells = n,
         Edge_Amplitude = observed[["Edge_Amplitude"]], Edge_P = p_values[["Edge_Amplitude"]],
         Row_Range = observed[["Row_Range"]], Row_P = p_values[["Row_Range"]],
         Col_Range = observed[["Col_Range"]], Col_P = p_values[["Col_Range"]],
@@ -241,6 +279,11 @@ chime_spatial_diagnostic <- function(data, value_col = "Value", row_col = "Row",
     }
   }
 
+  if (length(unfit) > 0) {
+    warning("No control plate has the strain layout of: ", paste(unique(unfit), collapse = ", "),
+            ". These plates are tested on their own values, which contain the strain effects, ",
+            "so a flag may reflect the layout.", call. = FALSE)
+  }
   if (length(results) == 0) return(data.frame())
   out <- do.call(rbind, results)
   rownames(out) <- NULL
