@@ -12,6 +12,15 @@ export.
 The scoring method is **CHIME**: Chemogenomic Hierarchical Interaction
 Modeling with Empirical Bayes.
 
+**Documentation:** Full online documentation, tutorials, and plot examples are
+hosted at <https://zqzneptune.github.io/CGExplorer/>:
+
+- [Get started (`CGExplorer` walkthrough)](https://zqzneptune.github.io/CGExplorer/articles/CGExplorer.html)
+- [CHIME statistical method](https://zqzneptune.github.io/CGExplorer/articles/chime-method.html)
+- [Visualization gallery (multi-drug synthetic screen)](https://zqzneptune.github.io/CGExplorer/articles/visualization-gallery.html)
+- [Function reference](https://zqzneptune.github.io/CGExplorer/reference/index.html)
+- [News / changelog](https://zqzneptune.github.io/CGExplorer/news/index.html)
+
 ---
 
 ## What you need
@@ -95,7 +104,9 @@ chime_export(res, "results/")
 ```
 
 `vignette("CGExplorer")` walks one screen through all of it;
-`vignette("chime-method")` explains what the estimator does and why.
+`vignette("chime-method")` explains what the estimator does and why. Both are
+also rendered online at <https://zqzneptune.github.io/CGExplorer/> alongside
+the full visualization gallery.
 
 ---
 
@@ -121,6 +132,12 @@ chime_export(res, "results/")
   `chime_from_se()` convert well endpoints to and from a
   `SummarizedExperiment`, which the scoring functions also take directly;
   `chime_profiles_se()` gives the strain-by-plate values behind a result.
+  Raw plate-reader kinetics are three-way (`well x plate x time` with
+  irregular read timestamps), so `CGExplorer` keeps the lightweight S3
+  `chime_dataset` container for kinetic curves and uses
+  `SummarizedExperiment` at the two-dimensional endpoint and strain-profile
+  boundary so `assays`, `rowData`, and `colData` stay synchronized across
+  subsetting and downstream Bioconductor tools.
 - **Looking at it**: `plot_chime_plate_map()`, `plot_chime_growth_curves()`,
   `plot_chime_volcano()`, `plot_chime_profile()`, all ggplot objects.
 - **Getting it out**: `chime_export()` writes the scores, hits, plates and
